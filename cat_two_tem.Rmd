@@ -1,0 +1,160 @@
+---
+output:
+  word_document: default
+  html_document:
+    df_print: paged
+  pdf_document: default
+---
+
+```{r data, include=TRUE, warning=FALSE, message=FALSE, echo=FALSE}
+library(MASS)
+library(ggplot2)
+library(dplyr)
+library(pscl)
+library(flextable)
+library(purrr)
+library(tibble)
+library(lavaan)
+library(glue)
+data <- read.csv("SSPbuild.csv")
+
+data$Group <- recode(data$Group,
+                     "COPD Low Stress" = "Low Stress COPD",
+                     "COPD High Stress" = "High Stress COPD",
+                     "Smokers without COPD High Stress" = "High Stress Smoker",
+                     "Smokers without COPD Low Stress" = "Low Stress Smoker")
+
+data$DEM4[data$DEM4 == 6] = NA
+
+COPD_data <- subset(data, Group == "Low Stress COPD" | 
+                      Group == "High Stress COPD")
+Smokers_data <- subset(data, Group == "Low Stress Smoker" | 
+                      Group == "High Stress Smoker")
+
+
+```
+
+**Supplemental Table 2. Association of Stress with Symptoms**
+```{r Association of Stress with Symptoms, include=TRUE, warning=FALSE, message=FALSE, echo=FALSE}
+# Define variables and labels
+varname_seq <- c("COPDSCORE_SSP", "SGR_TOTALSCORE_V5_A")
+
+nmodel <- 3
+npats <- numeric(nmodel)
+coeffs <- numeric(nmodel)
+coeffs_sd <- numeric(nmodel)
+p_value <- numeric(nmodel)
+
+# Fit models and extract PSS info
+for(i in 1:2){
+  model <- lm(get(varname_seq[i]) ~ PSS + AGESSP + GENDER, data = COPD_data)
+  sum_model <- summary(model)
+  npats[i] <- summary(model)$df[1] + summary(model)$df[2]
+  coeffs[i] <- sum_model$coefficients["PSS", "Estimate"]
+  coeffs_sd[i] <- sum_model$coefficients["PSS", "Std. Error"]
+  p_value[i] <- sum_model$coefficients["PSS", "Pr(>|t|)"]
+}
+
+i = 3
+model <- glm(ifelse(MRC1_V5 >= 2, 1, 0) ~ PSS + AGESSP + GENDER, data = COPD_data, family = binomial(logit))
+sum_model <- summary(model)
+npats[3] <- summary(model)$df[1] + summary(model)$df[2]
+coeffs[3] <- exp(sum_model$coefficients["PSS", "Estimate"])
+lower_CI_logit = exp(confint(model)[2, 1])
+upper_CI_logit = exp(confint(model)[2, 2])
+p_value[3] <- sum_model$coefficients["PSS", "Pr(>|z|)"]
+
+# Format results for the table
+results_df <- data.frame(
+  Variable = "Perceived Stress (continuous)",
+  Beta1 = sprintf("%.2f (%.2f)", coeffs[1], coeffs_sd[1]),
+  P1 = ifelse(p_value[1] < 0.005, "<0.001", sprintf("%.2f", p_value[1])),
+  Beta2 = sprintf("%.2f (%.2f)", coeffs[2], coeffs_sd[2]),
+  P2 = ifelse(p_value[2] < 0.005, "<0.001", sprintf("%.2f", p_value[2])),
+  AOR = sprintf("%.2f (%.2f, %.2f)", coeffs[3], lower_CI_logit, upper_CI_logit),
+  P3 = ifelse(p_value[3] < 0.005, "<0.001", sprintf("%.2f", p_value[3]))
+)
+
+
+results_df <- rbind(c(NA, rep(paste0("CAT Score (n=",npats[1],")"),2), 
+                      rep(paste0("SGRQ Score (n=",npats[2],")"),2),
+                      rep(paste0("MMRC≥2 (n=",npats[3],")"),2)),
+                    c(NA, "Beta (SE)", "P-value", "Beta (SE)", "P-value", "AOR (95% CI)", "P-value"),
+                    results_df)
+
+p_value_smoker <- numeric(nmodel)
+
+# Fit models and extract PSS info
+for(i in 1:2){
+  model <- lm(get(varname_seq[i]) ~ PSS + AGESSP + GENDER, data = Smokers_data)
+  sum_model <- summary(model)
+  npats[i] <- summary(model)$df[1] + summary(model)$df[2]
+  coeffs[i] <- sum_model$coefficients["PSS", "Estimate"]
+  coeffs_sd[i] <- sum_model$coefficients["PSS", "Std. Error"]
+  p_value_smoker[i] <- sum_model$coefficients["PSS", "Pr(>|t|)"]
+}
+
+i = 3
+model <- glm(ifelse(MRC1_V5 >= 2, 1, 0) ~ PSS + AGESSP + GENDER, data = Smokers_data, family = binomial(logit))
+sum_model <- summary(model)
+npats[3] <- summary(model)$df[1] + summary(model)$df[2]
+coeffs[3] <- exp(sum_model$coefficients["PSS", "Estimate"])
+lower_CI_logit = exp(confint(model)[2, 1])
+upper_CI_logit = exp(confint(model)[2, 2])
+p_value_smoker[3] <- sum_model$coefficients["PSS", "Pr(>|z|)"]
+
+
+# Format results for the table
+results_df <- rbind(results_df,
+                    c(NA,rep("Smokers without COPD",6)),
+                    c(NA, rep(paste0("CAT Score (n=",npats[1],")"),2), 
+                      rep(paste0("SGRQ Score (n=",npats[2],")"),2),
+                      rep(paste0("MMRC≥2 (n=",npats[3],")"),2)),
+                    c(NA, "Beta (SE)", "P-value", "Beta (SE)", "P-value", "AOR (95% CI)", "P-value"),
+                    data.frame(
+                      Variable = "Perceived Stress (continuous)",
+                      Beta1 = sprintf("%.2f (%.2f)", coeffs[1], coeffs_sd[1]),
+                      P1 = ifelse(p_value_smoker[1] < 0.005, "<0.001", sprintf("%.2f", p_value_smoker[1])),
+                      Beta2 = sprintf("%.2f (%.2f)", coeffs[2], coeffs_sd[2]),
+                      P2 = ifelse(p_value_smoker[2] < 0.005, "<0.001", sprintf("%.2f", p_value_smoker[2])),
+                      AOR = sprintf("%.2f (%.2f, %.2f)", coeffs[3], lower_CI_logit, upper_CI_logit),
+                      P3 = ifelse(p_value_smoker[3] < 0.005, "<0.001", sprintf("%.2f", p_value_smoker[3]))
+                    ))
+
+
+# results_df$P1
+
+typology_header = data.frame(
+  col_keys = colnames(results_df),
+  what = c("Variable",rep("COPD",6)),
+  stringsAsFactors = FALSE )
+
+# Create flextable
+ft <- flextable(results_df) %>%
+  set_header_df(mapping = typology_header, key = "col_keys") %>%
+  merge_h(part = "header") %>%
+  merge_h(i = c(1,4,5)) %>%
+  align(align = "center", part = "all") %>%
+  bold(j = 1, part = "body") %>%
+  bold(i = c(1,4,5), part = "body") %>%
+  # bold(i = 3, part = "body") %>%
+  bold(part = "header") %>%
+  bg(bg="#EEEEEE", part = "header") %>%
+  bg(i = 4, bg="#EEEEEE", part = "body") %>%
+  bold(i = which(as.numeric(gsub("<", "", results_df$P1)) < 0.05), j = "P1", part = "body") %>%
+  bold(i = which(as.numeric(gsub("<", "", results_df$P1)) < 0.05), j = "Beta1", part = "body") %>%
+  bold(i = which(as.numeric(gsub("<", "", results_df$P2)) < 0.05), j = "P2", part = "body") %>%
+  bold(i = which(as.numeric(gsub("<", "", results_df$P2)) < 0.05), j = "Beta2", part = "body") %>%
+  bold(i = which(as.numeric(gsub("<", "", results_df$P3)) < 0.05), j = "P3", part = "body") %>%
+  bold(i = which(as.numeric(gsub("<", "", results_df$P3)) < 0.05), j = "AOR", part = "body") %>%
+  theme_box() %>%
+  align(align = "center",part = "all") %>%
+  font(fontname = "Times New Roman",part = "all") %>% 
+  fontsize(size = 9, part = "all") %>% 
+  autofit()
+
+ft
+```
+
+Models adjusted for age and gender.
+
