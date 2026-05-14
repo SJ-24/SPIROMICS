@@ -1,0 +1,2096 @@
+---
+output:
+  word_document: 
+    reference_docx: reference_narrow.docx
+  html_document:
+    df_print: paged
+  pdf_document: default
+---
+
+```{r data load, include=TRUE, warning=FALSE, message=FALSE, echo=FALSE}
+library(MASS)
+library(ggplot2)
+library(dplyr)
+library(pscl)
+library(flextable)
+library(purrr)
+library(tibble)
+library(lavaan)
+library(glue)
+library(ggpattern)
+library(patchwork)
+library(dplyr)
+library(tidyr)
+library(tidyverse)
+data <- read.csv("../SSPbuild.csv")
+
+data$Group <- recode(data$Group,
+                     "COPD Low Stress" = "Low Stress COPD",
+                     "COPD High Stress" = "High Stress COPD",
+                     "Smokers without COPD High Stress" = "High Stress TEPS",
+                     "Smokers without COPD Low Stress" = "Low Stress TEPS")
+
+data$DEM4[data$DEM4 == 6] = NA
+
+# define a new variable: PRIOR EXAC CATEGORY
+data$prior_exac_category = ifelse(data$PEX_HCUDRUG_1_YEAR_BEF >= 2 | data$PEX_SEVERE_1_YEAR_BEF >= 1, 1, 0)
+
+data$PSS_group = ifelse(data$PSS_group == "High Stress (PSS 14-40)", 1, 0)
+
+COPD_smoker_data <- subset(data, Group == "Low Stress COPD" |
+                      Group == "High Stress COPD" |
+                      Group == "High Stress TEPS" |
+                      Group == "Low Stress TEPS")
+COPD_data <- subset(data, Group == "Low Stress COPD" | 
+                      Group == "High Stress COPD")
+Smokers_data <- subset(data, Group == "Low Stress TEPS" | 
+                      Group == "High Stress TEPS")
+
+get_model_results <- function(model) {
+  count_coef <- coef(summary(model))[, ]
+  count_ci <- confint(model)[, ]
+  
+  tibble(
+    Variable = rownames(count_coef),
+    OR_CI = paste0(round(exp(count_coef[, "Estimate"]), 2),
+                   "\n(", round(exp(count_ci[, 1]), 2), ", ", round(exp(count_ci[, 2]), 2), ")"),
+    P_value = ifelse(count_coef[, "Pr(>|z|)"] < 0.005, "<0.001", sprintf("%.2f", count_coef[, "Pr(>|z|)"]))
+  )[-1,]
+}
+
+```
+
+**Figure 2. Respiratory Symptoms (CAT, SGRQ, MMRC) by Stress Level**
+```{r respiratory symptoms (bar plot), include=TRUE, warning=FALSE, message=FALSE, echo=FALSE, fig.width=10, fig.height=5, dpi=300, out.width="\\linewidth"}
+plot.dat <- data.frame(
+  Group = rep(COPD_smoker_data$Group, 2),
+  Event = rep(c("CAT", "SGRQ"), each = length(COPD_smoker_data$Group)),
+  Count = c(COPD_smoker_data$COPDSCORE_SSP, COPD_smoker_data$SGR_TOTALSCORE_V5_A)
+)
+
+plot.dat$Event <- factor(plot.dat$Event, levels = c("CAT", "SGRQ"))
+plot.dat$Group <- factor(plot.dat$Group, levels = c("Low Stress TEPS",
+                                                    "High Stress TEPS",
+                                                    "Low Stress COPD",
+                                                    "High Stress COPD"))
+
+# Create the box plot
+p.score <- ggplot(plot.dat, aes(x = Event, y = Count,
+                                 fill = Group,
+                                 pattern = Group,
+                                 pattern_fill = Group)) +
+    geom_boxplot(outlier.shape = NA) +
+    scale_fill_manual(values = c("#e29cbf", "#be2573", "#88C7F1", "#23678D"), guide = "none") +
+    labs(
+      title = NULL,
+      x = NULL,
+      y = "Score"
+    ) +
+    theme_minimal() +
+    theme(text = element_text(size = 16))
+
+##################### Bar Plot for MMRC#####################
+plot.dat <- data.frame(
+  Group = COPD_smoker_data$Group,
+  MMRC = COPD_smoker_data$MRC1_V5
+)
+
+# Compute relative frequencies
+plot.dat <- plot.dat %>%
+  count(Group, MMRC) %>%
+  group_by(Group) %>%
+  mutate(Relative_Freq = n / sum(n))
+
+plot.dat$Group <- factor(plot.dat$Group, levels = c("Low Stress TEPS",
+                                                    "High Stress TEPS",
+                                                    "Low Stress COPD",
+                                                    "High Stress COPD"))
+
+# Plot relative frequencies separately for each group
+p.MMRC.freq <- ggplot(plot.dat, aes(x = MMRC, y = Relative_Freq, fill = Group,
+                                     pattern = Group,
+                                     pattern_fill = Group)) +
+    geom_bar(stat = "identity", position = "dodge", color = "black") +
+    scale_fill_manual(values = c("#e29cbf", "#be2573", "#88C7F1", "#23678D")) +
+    labs(title = NULL, x = "MMRC Score", y = "Relative Frequency") +
+    scale_y_continuous(labels = scales::percent_format()) +  # Convert to percentages
+    theme_minimal() +
+    theme(text = element_text(size = 16))
+
+(combined_plot <- p.score + p.MMRC.freq + plot_layout(guides = "collect") & theme(legend.position = "bottom"))
+```
+
+Figure 2. Distribution of COPD Assessment Test (CAT) score, St. George’s Respiratory Questionnaire (SGRQ) score, and Modified Medical Research Counsil Score across 4 stress x presence of obstruction groups.  Panel on left: Boxplot of CAT and SGRQ scores by group. The central line represents the median, boxes indicate the interquartile range, and the whiskers represent the range of observed values. Panel on right:  Bars represent the relative frequency (%) of individuals in each group with a specific MMRC score (0-4).  In both panels, darker shading refers to current smokers, while light shading refers to former. Sample size includes: CAT score n=`r sum(!is.na(COPD_smoker_data$COPDSCORE_SSP))`, SGRQ n=`r sum(!is.na(COPD_smoker_data$SGR_TOTALSCORE_V5_A))`, MMRC n=`r sum(!is.na(COPD_smoker_data$MRC1_V5))` 
+
+
+**Figure 3.  Annualized Exacerbation Rate per 100 person-years in the Following 12 Months (Tobacco exposed with and without COPD)**
+```{r Annualized Exacerbation Rate, eval=TRUE, warning=FALSE, message=FALSE, echo=FALSE, fig.width=10, fig.height=5, dpi=300, out.width="100%"}
+bootstrap_rate <- function(counts, times, B = 500000){
+  # remove missing pairs
+  valid <- complete.cases(counts, times)
+  counts <- counts[valid]
+  times  <- times[valid]
+
+  n <- length(counts)
+
+  boot_rates <- numeric(B)
+
+  for (b in 1:B){
+    idx <- sample(1:n, size = n, replace = TRUE)  # bootstrap subjects
+    total_count <- sum(counts[idx], na.rm = TRUE)
+    total_time  <- sum(times[idx],  na.rm = TRUE)
+
+    boot_rates[b] <- total_count / total_time  # rate per day
+  }
+
+  # convert to 100 person-year
+  boot_rates_year <- boot_rates * 365.25 * 100
+
+  return(c(
+    y    = mean(boot_rates_year),
+    ymin = as.numeric(quantile(boot_rates_year, .025)),
+    ymax = as.numeric(quantile(boot_rates_year, .975))
+  ))
+}
+
+events_long <- COPD_smoker_data %>%
+  select(Group,
+         Total = PEX_HCUDRUG_1_YEAR_AFT,
+         Severe  = PEX_SEVERE_1_YEAR_AFT,
+         days    = NUM_DAYS_AFTER) %>%
+  pivot_longer(cols = c(Total, Severe),
+               names_to = "Event",
+               values_to = "Count")
+
+rate_summary <- events_long %>%
+  group_by(Group, Event) %>%
+  summarise(
+    event_count = sum(Count, na.rm = TRUE),
+    person_years = sum(days, na.rm = TRUE) / 365.25,
+    rate_ci = list(
+      bootstrap_rate(Count, days)
+    ),
+    .groups = "drop"
+  ) %>%
+  unnest_wider(rate_ci)
+
+rate_summary$Event <- factor(rate_summary$Event, levels = c("Total", "Severe"))
+rate_summary$Group <- factor(rate_summary$Group, levels = c("Low Stress TEPS",
+                                                    "High Stress TEPS",
+                                                    "Low Stress COPD",
+                                                    "High Stress COPD"))
+
+
+(p.rate <- ggplot(rate_summary, aes(Event, y, fill = Group)) +
+    geom_bar(stat = "identity", position = position_dodge(0.6),
+             color = "black", width = 0.5) +
+    geom_errorbar(aes(ymin = ymin, ymax = ymax),
+                  position = position_dodge(0.6),
+                  width = 0.15, size = 0.75) +
+    scale_fill_manual(values = c("#e29cbf", "#be2573", "#88C7F1", "#23678D")) +
+    labs(y = "Annualized Exacerbation Rate", x = NULL) +
+    theme_minimal() +
+    theme(text = element_text(size = 16),
+          legend.position = "bottom"))
+```
+
+Figure 3. Annualized exacerbation rates were calculated using subject-level bootstrap resampling (500,000 iterations). For each iteration, participants were resampled with replacement, total events and person-time were recomputed, and the annualized rate was obtained. The bootstrap mean and 95% interval (2.5th–97.5th) were reported.  Bars represent annualized mean exacerbation rate. Errors bars indicate 95% interval. Groups are defined as ..  In both panels, darker shading refers to current smokers, while light shading refers to former. Sample size = `r sum(!is.na(COPD_smoker_data$PEX_HCUDRUG_1_YEAR_AFT))`.
+
+```{r all logistic_regression, include=TRUE, warning=FALSE, message=FALSE, echo=FALSE}
+# # Define model formulas (as actual formula objects, not strings)
+# formulas <- list(
+#   unadjusted_model1 = as.formula(ifelse(PEX_TOT_1_YEAR_AFT > 0, 1, 0) ~ PSS),
+#   unadjusted_model2 = as.formula(ifelse(PEX_TOT_1_YEAR_AFT > 0, 1, 0) ~ AGESSP),
+#   unadjusted_model3 = as.formula(ifelse(PEX_TOT_1_YEAR_AFT > 0, 1, 0) ~ GENDER),
+#   # unadjusted_model4 = as.formula(ifelse(PEX_TOT_1_YEAR_AFT > 0, 1, 0) ~ NUM_DAYS_AFTER),
+#   adjusted_model = as.formula(ifelse(PEX_TOT_1_YEAR_AFT > 0, 1, 0) ~ PSS + AGESSP + GENDER + NUM_DAYS_AFTER),
+#   adjusted_model2 = as.formula(ifelse(PEX_TOT_1_YEAR_AFT > 0, 1, 0) ~ PSS + AGESSP + GENDER + NUM_DAYS_AFTER + PEX_HCUDRUG_1_YEAR_BEF),
+#   adjusted_model3 = as.formula(ifelse(PEX_TOT_1_YEAR_AFT > 0, 1, 0) ~ PSS + AGESSP + GENDER + NUM_DAYS_AFTER + PEX_HCUDRUG_1_YEAR_BEF + DEM4)
+#   # model3 = as.formula(ifelse(PEX_TOT_1_YEAR_AFT > 0, 1, 0) ~ PSS + AGESSP + GENDER + PEX_TOT_1_YEAR_BEF)
+# )
+# 
+# # Fit models
+# COPD_TOT_logit_models <- lapply(formulas, function(f) glm(f, data = COPD_data, family = binomial(link = "logit")))
+
+# Define model formulas (as actual formula objects, not strings)
+formulas <- list(
+  unadjusted_model1 = as.formula(ifelse(PEX_HCUDRUG_1_YEAR_AFT > 0, 1, 0) ~ PSS),
+  unadjusted_model2 = as.formula(ifelse(PEX_HCUDRUG_1_YEAR_AFT > 0, 1, 0) ~ AGESSP),
+  unadjusted_model3 = as.formula(ifelse(PEX_HCUDRUG_1_YEAR_AFT > 0, 1, 0) ~ GENDER),
+  # unadjusted_model4 = as.formula(ifelse(PEX_HCUDRUG_1_YEAR_AFT > 0, 1, 0) ~ NUM_DAYS_AFTER),
+  # adjusted_model = as.formula(ifelse(PEX_HCUDRUG_1_YEAR_AFT > 0, 1, 0) ~ PSS + AGESSP + GENDER + NUM_DAYS_AFTER),
+  adjusted_model2 = as.formula(ifelse(PEX_HCUDRUG_1_YEAR_AFT > 0, 1, 0) ~ PSS + AGESSP + GENDER + prior_exac_category + NUM_DAYS_AFTER),
+  adjusted_model3 = as.formula(ifelse(PEX_HCUDRUG_1_YEAR_AFT > 0, 1, 0) ~ PSS + AGESSP + GENDER + prior_exac_category + NUM_DAYS_AFTER + DEM4)
+  # model3 = as.formula(ifelse(PEX_HCUDRUG_1_YEAR_AFT > 0, 1, 0) ~ PSS + AGESSP + GENDER + PEX_TOT_1_YEAR_BEF)
+)
+
+# Fit models
+COPD_HCUDRUG_logit_models <- lapply(formulas, function(f) glm(f, data = COPD_data, family = binomial(link = "logit")))
+
+# Define model formulas (as actual formula objects, not strings)
+formulas <- list(
+  unadjusted_model1 = as.formula(ifelse(PEX_SEVERE_1_YEAR_AFT > 0, 1, 0) ~ PSS),
+  unadjusted_model2 = as.formula(ifelse(PEX_SEVERE_1_YEAR_AFT > 0, 1, 0) ~ AGESSP),
+  unadjusted_model3 = as.formula(ifelse(PEX_SEVERE_1_YEAR_AFT > 0, 1, 0) ~ GENDER),
+  # unadjusted_model4 = as.formula(ifelse(PEX_SEVERE_1_YEAR_AFT > 0, 1, 0) ~ NUM_DAYS_AFTER),
+  # adjusted_model = as.formula(ifelse(PEX_SEVERE_1_YEAR_AFT > 0, 1, 0) ~ PSS + AGESSP + GENDER + NUM_DAYS_AFTER)
+  adjusted_model2 = as.formula(ifelse(PEX_SEVERE_1_YEAR_AFT > 0, 1, 0) ~ PSS + AGESSP + GENDER + prior_exac_category + NUM_DAYS_AFTER),
+  adjusted_model3 = as.formula(ifelse(PEX_SEVERE_1_YEAR_AFT > 0, 1, 0) ~ PSS + AGESSP + GENDER + prior_exac_category + NUM_DAYS_AFTER + DEM4)
+  # model3 = as.formula(ifelse(PEX_SEVERE_1_YEAR_AFT > 0, 1, 0) ~ PSS + AGESSP + GENDER + PEX_TOT_1_YEAR_BEF)
+)
+
+# Fit models
+COPD_SEVERE_logit_models <- lapply(formulas, function(f) glm(f, data = COPD_data, family = binomial(link = "logit")))
+
+
+# # Define model formulas (as actual formula objects, not strings)
+# formulas <- list(
+#   unadjusted_model1 = as.formula(ifelse(PEX_TOT_1_YEAR_AFT > 0, 1, 0) ~ PSS),
+#   adjusted_model = as.formula(ifelse(PEX_TOT_1_YEAR_AFT > 0, 1, 0) ~ PSS + AGESSP + GENDER + NUM_DAYS_AFTER)
+#   # model3 = as.formula(ifelse(PEX_TOT_1_YEAR_AFT > 0, 1, 0) ~ PSS + AGESSP + GENDER + PEX_TOT_1_YEAR_BEF)
+# )
+# 
+# # Fit models
+# Smokers_TOT_logit_models <- lapply(formulas, function(f) glm(f, data = Smokers_data, family = binomial(link = "logit")))
+ 
+# Define model formulas (as actual formula objects, not strings)
+formulas <- list(
+  unadjusted_model1 = as.formula(ifelse(PEX_HCUDRUG_1_YEAR_AFT > 0, 1, 0) ~ PSS),
+  adjusted_model = as.formula(ifelse(PEX_HCUDRUG_1_YEAR_AFT > 0, 1, 0) ~ PSS + AGESSP + GENDER + prior_exac_category + NUM_DAYS_AFTER)
+  # model3 = as.formula(ifelse(PEX_HCUDRUG_1_YEAR_AFT > 0, 1, 0) ~ PSS + AGESSP + GENDER + PEX_TOT_1_YEAR_BEF)
+)
+
+# Fit models
+Smokers_HCUDRUG_logit_models <- lapply(formulas, function(f) glm(f, data = Smokers_data, family = binomial(link = "logit")))
+
+# Define model formulas (as actual formula objects, not strings)
+formulas <- list(
+  unadjusted_model1 = as.formula(ifelse(PEX_SEVERE_1_YEAR_AFT > 0, 1, 0) ~ PSS),
+  adjusted_model = as.formula(ifelse(PEX_SEVERE_1_YEAR_AFT > 0, 1, 0) ~ PSS + AGESSP + GENDER + prior_exac_category + NUM_DAYS_AFTER)
+  # model3 = as.formula(ifelse(PEX_SEVERE_1_YEAR_AFT > 0, 1, 0) ~ PSS + AGESSP + GENDER + PEX_TOT_1_YEAR_BEF)
+)
+
+# Fit models
+Smokers_SEVERE_logit_models <- lapply(formulas, function(f) glm(f, data = Smokers_data, family = binomial(link = "logit")))
+```
+
+\newpage
+
+**Figure 4. Association between perceived stress and exacerbations (total and severe) in the following 12 months in Tobacco Exposed with COPD group (Logistic Regression)**
+
+```{r figure_logistic_exacerbation, include=TRUE, warning=FALSE, message=FALSE, echo=FALSE, fig.width=6}
+nmodel = 2
+labels = paste("Model", 1:nmodel)
+OR <- numeric(length = nmodel)
+lower_CI <- numeric(length = nmodel)
+upper_CI <- numeric(length = nmodel)
+plot.dat <- NULL
+
+# Fit the logistic regression model
+i = 1
+model <- COPD_HCUDRUG_logit_models$unadjusted_model1
+OR[i] = exp(coef(model))[2]; lower_CI[i] = exp(confint(model)[2,1]); upper_CI[i] = exp(confint(model)[2,2])
+i = 2
+model <- COPD_HCUDRUG_logit_models$adjusted_model2
+OR[i] = exp(coef(model))[2]; lower_CI[i] = exp(confint(model)[2,1]); upper_CI[i] = exp(confint(model)[2,2])
+
+# Create a data frame
+plot.dat <- rbind(
+  plot.dat,
+  data.frame(
+    Exacerbation = "Total",
+    Labels = labels,
+    OR = OR,
+    lower_CI = lower_CI,
+    upper_CI = upper_CI
+  )
+)
+
+
+# Fit the logistic regression model
+i = 1
+model <- COPD_SEVERE_logit_models$unadjusted_model1
+OR[i] = exp(coef(model))[2]; lower_CI[i] = exp(confint(model)[2,1]); upper_CI[i] = exp(confint(model)[2,2])
+i = 2
+model <- COPD_SEVERE_logit_models$adjusted_model2
+OR[i] = exp(coef(model))[2]; lower_CI[i] = exp(confint(model)[2,1]); upper_CI[i] = exp(confint(model)[2,2])
+
+# Create a data frame
+plot.dat <- rbind(
+  plot.dat,
+  data.frame(
+    Exacerbation = "Severe",
+    Labels = labels,
+    OR = OR,
+    lower_CI = lower_CI,
+    upper_CI = upper_CI
+  )
+)
+
+plot.dat$Labels <- factor(plot.dat$Labels, levels = rev(unique(plot.dat$Labels)))
+plot.dat$Exacerbation <- factor(plot.dat$Exacerbation, levels = c("Total", "Treated", "Severe"))
+
+# Create the combined plot
+(p <- ggplot(plot.dat, aes(x = Labels, y = OR, color = Exacerbation)) +
+    geom_point(size = 2, position = position_dodge(width = 0.5)) +  # Points for the ORs
+    geom_errorbar(aes(ymin = lower_CI, ymax = upper_CI), 
+                  width = 0.1, size = 0.5, 
+                  position = position_dodge(width = 0.5)) +         # Error bars for the CIs
+    scale_color_manual(values = c("#23678D","#88C7F1", "#e29cbf")) +
+    geom_hline(yintercept = 1, linetype = "dashed", color = "red") +  # Reference line at OR = 1
+    labs(
+      title = NULL,
+      x = NULL,
+      y = "Odds Ratio (95% CI)"
+    ) +
+    theme_minimal() + 
+    coord_flip() + 
+    theme(text = element_text(size = 10)))
+```
+Figure 4. Association between stress and exacerbations by severity using logistic regression to determine the odds of 1 or more exacerbations in the following 12 months. Points represent log odds ratios and horizontal lines indicate 95% confidence intervals. The vertical dashed line at zero denotes the null value.  Results are shown for Model 1 and Model 2 for total and severe exacerbations.  
+
+Model 1: Unadjusted (n = `r nrow(COPD_SEVERE_logit_models$unadjusted_model1$model)`)
+
+Model 2: exacerbation ~ PSS + age + gender + prior exacerbation history + number of follow-up days (n = `r nrow(COPD_SEVERE_logit_models$adjusted_model2$model)`)
+
+```{r all NB_regression, include=TRUE, warning=FALSE, message=FALSE, echo=FALSE}
+# Define model formulas (as actual formula objects, not strings)
+# formulas <- list(
+#   unadjusted_model1 = as.formula(PEX_TOT_1_YEAR_AFT ~ PSS + offset(log(NUM_DAYS_AFTER))),
+#   unadjusted_model2 = as.formula(PEX_TOT_1_YEAR_AFT ~ AGESSP + offset(log(NUM_DAYS_AFTER))),
+#   unadjusted_model3 = as.formula(PEX_TOT_1_YEAR_AFT ~ GENDER + offset(log(NUM_DAYS_AFTER))),
+#   adjusted_model = as.formula(PEX_TOT_1_YEAR_AFT ~ PSS + AGESSP + GENDER + offset(log(NUM_DAYS_AFTER))),
+#   adjusted_model2 = as.formula(PEX_TOT_1_YEAR_AFT ~ PSS + AGESSP + GENDER + PEX_HCUDRUG_1_YEAR_BEF + offset(log(NUM_DAYS_AFTER))),
+#   adjusted_model3 = as.formula(PEX_TOT_1_YEAR_AFT ~ PSS + AGESSP + GENDER + PEX_HCUDRUG_1_YEAR_BEF + DEM4 + offset(log(NUM_DAYS_AFTER)))
+# )
+# 
+# # Fit models
+# COPD_TOT_NB_models <- lapply(formulas, function(f) glm.nb(f, data = COPD_data))
+
+# Define model formulas (as actual formula objects, not strings)
+formulas <- list(
+  unadjusted_model1 = as.formula(PEX_HCUDRUG_1_YEAR_AFT ~ PSS + offset(log(NUM_DAYS_AFTER))),
+  unadjusted_model2 = as.formula(PEX_HCUDRUG_1_YEAR_AFT ~ AGESSP + offset(log(NUM_DAYS_AFTER))),
+  unadjusted_model3 = as.formula(PEX_HCUDRUG_1_YEAR_AFT ~ GENDER + offset(log(NUM_DAYS_AFTER))),
+  # adjusted_model = as.formula(PEX_HCUDRUG_1_YEAR_AFT ~ PSS + AGESSP + GENDER+ offset(log(NUM_DAYS_AFTER))),
+  adjusted_model2 = as.formula(PEX_HCUDRUG_1_YEAR_AFT ~ PSS + AGESSP + GENDER + prior_exac_category + offset(log(NUM_DAYS_AFTER))),
+  adjusted_model3 = as.formula(PEX_HCUDRUG_1_YEAR_AFT ~ PSS + AGESSP + GENDER + prior_exac_category + DEM4 + offset(log(NUM_DAYS_AFTER)))
+)
+
+# Fit models
+COPD_HCUDRUG_NB_models <- lapply(formulas, function(f) glm.nb(f, data = COPD_data))
+
+# Define model formulas (as actual formula objects, not strings)
+formulas <- list(
+  unadjusted_model1 = as.formula(PEX_SEVERE_1_YEAR_AFT ~ PSS + offset(log(NUM_DAYS_AFTER))),
+  unadjusted_model2 = as.formula(PEX_SEVERE_1_YEAR_AFT ~ AGESSP + offset(log(NUM_DAYS_AFTER))),
+  unadjusted_model3 = as.formula(PEX_SEVERE_1_YEAR_AFT ~ GENDER + offset(log(NUM_DAYS_AFTER))),
+  # adjusted_model = as.formula(PEX_SEVERE_1_YEAR_AFT ~ PSS + AGESSP + GENDER + offset(log(NUM_DAYS_AFTER))),
+  adjusted_model2 = as.formula(PEX_HCUDRUG_1_YEAR_AFT ~ PSS + AGESSP + GENDER + prior_exac_category + offset(log(NUM_DAYS_AFTER))),
+  adjusted_model3 = as.formula(PEX_HCUDRUG_1_YEAR_AFT ~ PSS + AGESSP + GENDER + prior_exac_category + DEM4 + offset(log(NUM_DAYS_AFTER)))
+)
+
+# Fit models
+COPD_SEVERE_NB_models <- lapply(formulas, function(f) glm.nb(f, data = COPD_data))
+
+# # Define model formulas (as actual formula objects, not strings)
+# formulas <- list(
+#   unadjusted_model1 = as.formula(PEX_TOT_1_YEAR_AFT ~ PSS + offset(log(NUM_DAYS_AFTER))),
+#   adjusted_model = as.formula(PEX_TOT_1_YEAR_AFT ~ PSS + AGESSP + GENDER+ offset(log(NUM_DAYS_AFTER)))
+# )
+# 
+# # Fit models
+# Smokers_TOT_NB_models <- lapply(formulas, function(f) glm.nb(f, data = Smokers_data))
+# 
+# Define model formulas (as actual formula objects, not strings)
+formulas <- list(
+  unadjusted_model1 = as.formula(PEX_HCUDRUG_1_YEAR_AFT ~ PSS + offset(log(NUM_DAYS_AFTER))),
+  adjusted_model = as.formula(PEX_HCUDRUG_1_YEAR_AFT ~ PSS + AGESSP + GENDER + prior_exac_category + offset(log(NUM_DAYS_AFTER)))
+)
+
+# Fit models
+Smokers_HCUDRUG_NB_models <- lapply(formulas, function(f) glm.nb(f, data = Smokers_data))
+
+# Define model formulas (as actual formula objects, not strings)
+formulas <- list(
+  unadjusted_model1 = as.formula(PEX_SEVERE_1_YEAR_AFT ~ PSS + offset(log(NUM_DAYS_AFTER))),
+  adjusted_model = as.formula(PEX_SEVERE_1_YEAR_AFT ~ PSS + AGESSP + GENDER  + prior_exac_category + offset(log(NUM_DAYS_AFTER)))
+)
+
+# Fit models
+Smokers_SEVERE_NB_models <- lapply(formulas, function(f) glm.nb(f, data = Smokers_data))
+```
+
+\newpage
+
+**Figure 5. Association between perceived stress and exacerbations (total and severe) in the following 12 months in Tobacco Exposed with COPD group (Negative binomial regression) **
+
+```{r figure_NB_exacerbation, include=TRUE, warning=FALSE, message=FALSE, echo=FALSE, fig.width=6}
+nmodel = 2
+labels = paste("Model", 1:nmodel)
+IRR <- numeric(length = nmodel)
+lower_CI <- numeric(length = nmodel)
+upper_CI <- numeric(length = nmodel)
+plot.dat <- NULL
+
+
+# Fit the NB model
+i = 1
+model <- COPD_HCUDRUG_NB_models$unadjusted_model1
+IRR[i] = exp(coef(model)[2])
+lower_CI[i] = exp(confint(model)[2,1]); upper_CI[i] = exp(confint(model)[2,2])
+i = 2
+model <- COPD_HCUDRUG_NB_models$adjusted_model2
+IRR[i] = exp(coef(model)[2])
+lower_CI[i] = exp(confint(model)[2,1]); upper_CI[i] = exp(confint(model)[2,2])
+
+# Create a data frame
+plot.dat <- rbind(
+  plot.dat,
+  data.frame(
+    Exacerbation = "Total",
+    Labels = labels,
+    IRR = IRR,
+    lower_CI = lower_CI,
+    upper_CI = upper_CI
+  )
+)
+
+# Fit the NB model
+i = 1
+model <- COPD_SEVERE_NB_models$unadjusted_model1
+IRR[i] = exp(coef(model)[2])
+lower_CI[i] = exp(confint(model)[2,1]); upper_CI[i] = exp(confint(model)[2,2])
+i = 2
+model <- COPD_SEVERE_NB_models$adjusted_model2
+IRR[i] = exp(coef(model)[2])
+lower_CI[i] = exp(confint(model)[2,1]); upper_CI[i] = exp(confint(model)[2,2])
+
+# Create a data frame
+plot.dat <- rbind(
+  plot.dat,
+  data.frame(
+    Exacerbation = "Severe",
+    Labels = labels,
+    IRR = IRR,
+    lower_CI = lower_CI,
+    upper_CI = upper_CI
+  )
+)
+
+plot.dat$Labels <- factor(plot.dat$Labels, levels = rev(unique(plot.dat$Labels)))
+plot.dat$Exacerbation <- factor(plot.dat$Exacerbation, levels = c("Total", "Treated", "Severe"))
+
+# Create the combined plot
+(p <- ggplot(plot.dat, aes(x = Labels, y = IRR, color = Exacerbation)) +
+    geom_point(size = 2, position = position_dodge(width = 0.5)) +  # Points for the ORs
+    geom_errorbar(aes(ymin = lower_CI, ymax = upper_CI), 
+                  width = 0.1, size = 0.5, 
+                  position = position_dodge(width = 0.5)) +         # Error bars for the CIs
+    scale_color_manual(values = c("#23678D","#88C7F1", "#e29cbf")) +
+    geom_hline(yintercept = 1, linetype = "dashed", color = "red") +  # Reference line at OR = 1
+    labs(
+      title = NULL,
+      x = NULL,
+      y = "Odds Ratio (95% CI)"
+    ) +
+    theme_minimal() + 
+    coord_flip() + 
+    theme(text = element_text(size = 10)))
+```
+Figure 5. Association between stress and count of future exacerbations by severity using negative binomial regression. Points represent log odds ratios and horizontal lines indicate 95% confidence intervals. The vertical dashed line at zero denotes the null value.  Results are shown for Model 1 and Model 2 for total and severe exacerbations  
+
+Model 1: Unadjusted (n = `r nrow(COPD_SEVERE_NB_models$unadjusted_model1$model)`)
+
+Model 2: exacerbation ~ PSS + age + gender + prior exacerbation history + number of follow-up days as an offset (n = `r nrow(COPD_SEVERE_logit_models$adjusted_model2$model)`)
+
+\newpage
+
+**Table 2. Association of Stress with Symptoms in in Tobacco Exposed with and without COPD groups**
+```{r Association of Stress with Symptoms, include=TRUE, warning=FALSE, message=FALSE, echo=FALSE}
+nmodel <- 4
+npats <- numeric(nmodel)
+
+# ----- COPD group -----
+
+# Model 1: CAT continuous
+model1 <- lm(COPDSCORE_SSP ~ PSS + AGESSP + GENDER + prior_exac_category, data = COPD_data)
+sum1 <- summary(model1)
+npats[1] <- nobs(model1)
+
+# Model 2: CAT >=10 logistic
+model2 <- glm(ifelse(COPDSCORE_SSP >= 10, 1, 0) ~ PSS + AGESSP + GENDER + prior_exac_category,
+              data = COPD_data, family = binomial)
+
+sum2 <- summary(model2)
+npats[2] <- nobs(model2)
+
+# Model 3: SGRQ continuous
+model3 <- lm(SGR_TOTALSCORE_V5_A ~ PSS + AGESSP + GENDER + prior_exac_category, data = COPD_data)
+sum3 <- summary(model3)
+npats[3] <- nobs(model3)
+
+# Model 4: MMRC >=2 logistic
+model4 <- glm(ifelse(MRC1_V5 >= 2, 1, 0) ~ PSS + AGESSP + GENDER + prior_exac_category,
+              data = COPD_data, family = binomial)
+
+sum4 <- summary(model4)
+npats[4] <- nobs(model4)
+
+
+# Continuous models
+beta1  <- sum1$coefficients["PSS","Estimate"]
+p1     <- sum1$coefficients["PSS","Pr(>|t|)"]
+CI1    <- confint(model1)["PSS",]
+
+beta3  <- sum3$coefficients["PSS","Estimate"]
+p3     <- sum3$coefficients["PSS","Pr(>|t|)"]
+CI3    <- confint(model3)["PSS",]
+
+# Logistic CAT>=10
+OR2    <- exp(sum2$coefficients["PSS","Estimate"])
+CI2    <- exp(confint(model2)["PSS",])
+p2     <- sum2$coefficients["PSS","Pr(>|z|)"]
+
+# Logistic MMRC
+OR4    <- exp(sum4$coefficients["PSS","Estimate"])
+CI4    <- exp(confint(model4)["PSS",])
+p4     <- sum4$coefficients["PSS","Pr(>|z|)"]
+
+results_df <- data.frame(
+  Variable = "Perceived Stress (continuous)",
+  
+  Beta1 = sprintf("%.2f (%.2f, %.2f)", beta1, CI1[1], CI1[2]),
+  P1 = ifelse(p1 < 0.005, "<0.001", sprintf("%.2f", p1)),
+  
+  AOR2 = sprintf("%.2f (%.2f, %.2f)", OR2, CI2[1], CI2[2]),
+  P2 = ifelse(p2 < 0.005, "<0.001", sprintf("%.2f", p2)),
+  
+  Beta3 = sprintf("%.2f (%.2f, %.2f)", beta3, CI3[1], CI3[2]),
+  P3 = ifelse(p3 < 0.005, "<0.001", sprintf("%.2f", p3)),
+  
+  AOR4 = sprintf("%.2f (%.2f, %.2f)", OR4, CI4[1], CI4[2]),
+  P4 = ifelse(p4 < 0.005, "<0.001", sprintf("%.2f", p4))
+)
+
+results_df <- rbind(
+  c(NA,
+    rep(paste0("CAT Score (n=", npats[1], ")"), 2),
+    rep(paste0("CAT ≥10 (n=", npats[2], ")"), 2),
+    rep(paste0("SGRQ Score (n=", npats[3], ")"), 2),
+    rep(paste0("MMRC ≥2 (n=", npats[4], ")"), 2)
+  ),
+  c(NA,
+    "Beta (95% CI)", "P-value",
+    "AOR (95% CI)", "P-value",
+    "Beta (95% CI)", "P-value",
+    "AOR (95% CI)", "P-value"
+  ),
+  results_df
+)
+
+
+######## smoker
+
+# Model 1: CAT continuous
+model1 <- lm(COPDSCORE_SSP ~ PSS + AGESSP + GENDER + prior_exac_category, data = Smokers_data)
+sum1 <- summary(model1)
+npats[1] <- nobs(model1)
+
+# Model 2: CAT >=10 logistic
+model2 <- glm(ifelse(COPDSCORE_SSP >= 10, 1, 0) ~ PSS + AGESSP + GENDER + prior_exac_category,
+              data = Smokers_data, family = binomial)
+
+sum2 <- summary(model2)
+npats[2] <- nobs(model2)
+
+# Model 3: SGRQ continuous
+model3 <- lm(SGR_TOTALSCORE_V5_A ~ PSS + AGESSP + GENDER + prior_exac_category, data = Smokers_data)
+sum3 <- summary(model3)
+npats[3] <- nobs(model3)
+
+# Model 4: MMRC >=2 logistic
+model4 <- glm(ifelse(MRC1_V5 >= 2, 1, 0) ~ PSS + AGESSP + GENDER + prior_exac_category,
+              data = Smokers_data, family = binomial)
+
+sum4 <- summary(model4)
+npats[4] <- nobs(model4)
+
+
+# Continuous models
+beta1  <- sum1$coefficients["PSS","Estimate"]
+p1     <- sum1$coefficients["PSS","Pr(>|t|)"]
+CI1    <- confint(model1)["PSS",]
+
+beta3  <- sum3$coefficients["PSS","Estimate"]
+p3     <- sum3$coefficients["PSS","Pr(>|t|)"]
+CI3    <- confint(model3)["PSS",]
+
+# Logistic CAT>=10
+OR2    <- exp(sum2$coefficients["PSS","Estimate"])
+CI2    <- exp(confint(model2)["PSS",])
+p2     <- sum2$coefficients["PSS","Pr(>|z|)"]
+
+# Logistic MMRC
+OR4    <- exp(sum4$coefficients["PSS","Estimate"])
+CI4    <- exp(confint(model4)["PSS",])
+p4     <- sum4$coefficients["PSS","Pr(>|z|)"]
+
+
+results_df <- rbind(results_df,
+                    c(NA,rep("Tobacco Exposed without COPD group",8)),
+                    c(NA,
+                      rep(paste0("CAT Score (n=", npats[1], ")"), 2),
+                      rep(paste0("CAT ≥10 (n=", npats[2], ")"), 2),
+                      rep(paste0("SGRQ Score (n=", npats[3], ")"), 2),
+                      rep(paste0("MMRC ≥2 (n=", npats[4], ")"), 2)
+                    ),
+                    c(NA,
+                      "Beta (95% CI)", "P-value",
+                      "AOR (95% CI)", "P-value",
+                      "Beta (95% CI)", "P-value",
+                      "AOR (95% CI)", "P-value"
+                    ),
+                    data.frame(
+                      Variable = "Perceived Stress (continuous)",
+                      
+                      Beta1 = sprintf("%.2f (%.2f, %.2f)", beta1, CI1[1], CI1[2]),
+                      P1 = ifelse(p1 < 0.005, "<0.001", sprintf("%.2f", p1)),
+                      
+                      AOR2 = sprintf("%.2f (%.2f, %.2f)", OR2, CI2[1], CI2[2]),
+                      P2 = ifelse(p2 < 0.005, "<0.001", sprintf("%.2f", p2)),
+                      
+                      Beta3 = sprintf("%.2f (%.2f, %.2f)", beta3, CI3[1], CI3[2]),
+                      P3 = ifelse(p3 < 0.005, "<0.001", sprintf("%.2f", p3)),
+                      
+                      AOR4 = sprintf("%.2f (%.2f, %.2f)", OR4, CI4[1], CI4[2]),
+                      P4 = ifelse(p4 < 0.005, "<0.001", sprintf("%.2f", p4))
+                    ))
+
+
+typology_header = data.frame(
+  col_keys = colnames(results_df),
+  what = c("Variable", rep("Tobacco Exposed with COPD group", 8)),
+  stringsAsFactors = FALSE
+)
+
+# Create flextable
+ft <- flextable(results_df) %>%
+  set_header_df(mapping = typology_header, key = "col_keys") %>%
+  merge_h(part = "header") %>%
+  merge_h(i = c(1,4,5)) %>%
+  align(align = "center", part = "all") %>%
+  bold(j = 1, part = "body") %>%
+  bold(i = c(1, 4, 5), part = "body") %>%
+  bold(i = c(3), j = c(1:7), part = "body") %>%
+  bold(i = c(7), part = "body") %>%
+  bold(part = "header") %>%
+  bg(bg="#EEEEEE", part = "header") %>%
+  bg(i = 4, bg="#EEEEEE", part = "body") %>%
+  theme_box() %>%
+  align(align = "center",part = "all") %>%
+  font(fontname = "Times New Roman",part = "all") %>% 
+  fontsize(size = 8, part = "all") %>% 
+  autofit()
+
+ft
+
+```
+
+Models adjusted for age, sex, and prior exacerbation history.
+
+
+\newpage
+**Table 3. Mediation Analysis Results of Perceived Stress Predicting Symptoms and Exacerbations Through Air Trapping in Tobacco Exposed with COPD**
+```{r Mediation Analysis COPD, include=TRUE, warning=FALSE, message=FALSE, echo=FALSE}
+stand_data <- data %>%
+  mutate(across(c(COPDSCORE_SSP, SGR_TOTALSCORE_V5_A, BOTH_PCT_BELOW_EQUAL_856, PSS, AGESSP, GENDER), scale))
+
+stand_data <- stand_data %>% mutate(
+  Y_TOT = ifelse(!is.na(PEX_TOT_1_YEAR_AFT) & PEX_TOT_1_YEAR_AFT >= 1, 1, ifelse(PEX_TOT_1_YEAR_AFT == 0, 0, NA)),
+  Y_HCUDRUG = ifelse(!is.na(PEX_HCUDRUG_1_YEAR_AFT) & PEX_HCUDRUG_1_YEAR_AFT >= 1, 1, ifelse(PEX_HCUDRUG_1_YEAR_AFT == 0, 0, NA)),
+  Y_SEVERE = ifelse(!is.na(PEX_SEVERE_1_YEAR_AFT) & PEX_SEVERE_1_YEAR_AFT >= 1, 1, ifelse(PEX_SEVERE_1_YEAR_AFT == 0, 0, NA)),
+  Y_HOSP = ifelse(!is.na(PEX_HOSP_1_YEAR_AFT) & PEX_HOSP_1_YEAR_AFT >= 1, 1, ifelse(PEX_HOSP_1_YEAR_AFT == 0, 0, NA))
+)
+
+COPD_stand_data <- subset(stand_data, Group == "Low Stress COPD" | Group == "High Stress COPD")
+
+# ── helper: pretty p‑value text ────────────────────────────────────────────
+fmt_p <- function(p) ifelse(is.na(p), "",
+                            ifelse(p < .005, "< 0.001",
+                                   sprintf("%.2f", p)))
+
+# ── helper that runs SEM and returns two rows ──────────────────────────────
+run_sem_extract <- function(outcome_var, outcome_label, data){
+  model_txt <- glue('
+      CURRENT_SMOKER_V5 ~ a1*PSS + c1*AGESSP + c2*GENDER +c3*prior_exac_category
+      BOTH_PCT_BELOW_EQUAL_856 ~ a2*PSS + c4*AGESSP + c5*GENDER + c6*prior_exac_category
+      {outcome_var} ~ cprime*PSS + b1*Smoking_Pack_Years_V5 + b2*BOTH_PCT_BELOW_EQUAL_856
+                      + d1*AGESSP + d2*GENDER + d3*prior_exac_category
+
+      ind1 := a1 * b1
+      ind2 := a2 * b2
+      ade  := cprime
+      total := cprime + ind1 + ind2
+  ')
+  fit <- sem(model_txt,
+             data     = data,
+             ordered  = if(!outcome_var %in% c("COPDSCORE_SSP","SGR_TOTALSCORE_V5_A"))
+               c("CURRENT_SMOKER_V5", outcome_var) else NULL,
+             estimator = if(!outcome_var %in% c("COPDSCORE_SSP","SGR_TOTALSCORE_V5_A"))
+               "WLSMV" else "ML")
+  
+  pe <- parameterEstimates(fit)
+  
+  med_names <- c(ind1 = "Smoking"      ,
+                 ind2 = "Air Trapping")
+  
+  indirect <- pe |>
+    filter(label %in% names(med_names)) |>
+    mutate(
+      Mediator = med_names[label],
+      LCI = est - 1.96*se,
+      UCI = est + 1.96*se
+    ) |>
+    select(Mediator, ACME = est, LCI, UCI, p_acme = pvalue)
+  
+  ade  <- pe |> filter(label == "ade")
+  tot  <- pe |> filter(label == "total")
+  
+  indirect |>
+    transmute(
+      Outcome  = outcome_label,
+      Mediator,
+      ACME_CI  = sprintf("%.2f (%.2f, %.2f)", ACME, LCI, UCI),
+      P_ACME   = fmt_p(p_acme),
+      p_acme,                                # keep numeric for bolding
+      ADE_CI   = sprintf("%.2f (%.2f, %.2f)",
+                         ade$est,
+                         ade$est - 1.96*ade$se,
+                         ade$est + 1.96*ade$se),
+      P_ADE    = fmt_p(ade$pvalue),
+      p_ade    = ade$pvalue,
+      Total_CI = sprintf("%.2f (%.2f, %.2f)",
+                         tot$est,
+                         tot$est - 1.96*tot$se,
+                         tot$est + 1.96*tot$se),
+      P_Total  = fmt_p(tot$pvalue),
+      p_total  = tot$pvalue,
+      PropMed  = sprintf("%.2f", ACME / tot$est)
+    )
+}
+
+# ── run for all outcomes & bind ────────────────────────────────────────────
+tbl_all <- bind_rows(
+  # run_sem_extract("Y_TOT",      "Total exacerbations",   COPD_stand_data),
+  run_sem_extract("Y_HCUDRUG",  "Total exacerbations", COPD_stand_data),
+  # run_sem_extract("Y_SEVERE",   "Severe exacerbations",  COPD_stand_data),
+  run_sem_extract("COPDSCORE_SSP",        "CAT score",   COPD_stand_data),
+  run_sem_extract("SGR_TOTALSCORE_V5_A",  "SGRQ score",  COPD_stand_data)
+)
+
+# ── header spec (unchanged) ────────────────────────────────────────────────
+header_df <- tibble::tribble(
+  ~col_keys,  ~level1,              ~level2,
+  "Outcome",  "Outcome",                   "",
+  "Mediator", "Mediator",                  "",
+  "ACME_CI",  "Indirect Effect",    "ACME (95% CI)",
+  "P_ACME",   "Indirect Effect",    "P‑value",
+  "ADE_CI",   "Direct Effect",      "ADE (95% CI)",
+  "P_ADE",    "Direct Effect",      "P‑value",
+  "Total_CI", "Total Effect",       "Total (95% CI)",
+  "P_Total",  "Total Effect",       "P‑value",
+  "PropMed",  "Proportion Mediated",""
+)
+
+# ── build flextable ────────────────────────────────────────────────────────
+ft <- flextable(tbl_all, col_keys = header_df$col_keys) |>
+  set_header_df(header_df, key = "col_keys") |>
+  bg(bg="#EEEEEE", part = "header") |>
+  merge_h(part = "header") |>
+  merge_v(j = "Outcome",
+          target = c("ADE_CI","P_ADE","Total_CI","P_Total"),
+          part = "body") |>
+  merge_v(j = "Outcome", part = "body") |>
+  align(align = "center", part = "all") |>
+  valign(valign = "center", part = "all")
+
+# ──  make significant results bold  ────────────────────────────────────────
+ft <- ft |>
+  bold(i = which(tbl_all$p_acme  < .05), j = c("P_ACME","ACME_CI"), bold = TRUE) |>
+  bold(i = which(tbl_all$p_ade   < .05), j = c("P_ADE" ,"ADE_CI" ), bold = TRUE) |>
+  bold(i = which(tbl_all$p_total < .05), j = c("P_Total","Total_CI"), bold = TRUE)
+
+# ── final polish ───────────────────────────────────────────────────────────
+ft |> 
+  font(fontname = "Times New Roman",part = "all") |>
+  fontsize(size = 7, part = "all") |>
+  autofit() |>
+  theme_box()
+```
+
+
+**Table 4. Mediation Analysis Results of Perceived Stress Predicting Symptoms and Exacerbations Through Air Trapping in Individuals with a Tobacco Exposed without COPD **
+```{r Mediation Analysis Smoking, include=TRUE, warning=FALSE, message=FALSE, echo=FALSE}
+Smoke_stand_data <- subset(stand_data, Group == "Low Stress TEPS" | Group == "High Stress TEPS")
+
+# ── helper: pretty p‑value text ────────────────────────────────────────────
+fmt_p <- function(p) ifelse(is.na(p), "",
+                            ifelse(p < .005, "< 0.001",
+                                   sprintf("%.2f", p)))
+
+# ── run for all outcomes & bind ────────────────────────────────────────────
+tbl_all <- bind_rows(
+  # run_sem_extract("Y_TOT",      "Total exacerbations",   Smoke_stand_data),
+  run_sem_extract("Y_HCUDRUG",  "Total exacerbations", Smoke_stand_data),
+  # run_sem_extract("Y_SEVERE",   "Severe exacerbations",  Smoke_stand_data),
+  run_sem_extract("COPDSCORE_SSP",        "CAT score",   Smoke_stand_data),
+  run_sem_extract("SGR_TOTALSCORE_V5_A",  "SGRQ score",  Smoke_stand_data)
+)
+
+# ── header spec (unchanged) ────────────────────────────────────────────────
+header_df <- tibble::tribble(
+  ~col_keys,  ~level1,              ~level2,
+  "Outcome",  "Outcome",                   "",
+  "Mediator", "Mediator",                  "",
+  "ACME_CI",  "Indirect Effect",    "ACME (95% CI)",
+  "P_ACME",   "Indirect Effect",    "P‑value",
+  "ADE_CI",   "Direct Effect",      "ADE (95% CI)",
+  "P_ADE",    "Direct Effect",      "P‑value",
+  "Total_CI", "Total Effect",       "Total (95% CI)",
+  "P_Total",  "Total Effect",       "P‑value",
+  "PropMed",  "Proportion Mediated",""
+)
+
+# ── build flextable ────────────────────────────────────────────────────────
+ft <- flextable(tbl_all, col_keys = header_df$col_keys) |>
+  set_header_df(header_df, key = "col_keys") |>
+  bg(bg="#EEEEEE", part = "header") |>
+  merge_h(part = "header") |>
+  merge_v(j = "Outcome",
+          target = c("ADE_CI","P_ADE","Total_CI","P_Total"),
+          part = "body") |>
+  merge_v(j = "Outcome", part = "body") |>
+  align(align = "center", part = "all") |>
+  valign(valign = "center", part = "all")
+
+# ──  make significant results bold  ────────────────────────────────────────
+ft <- ft |>
+  bold(i = which(tbl_all$p_acme  < .05), j = c("P_ACME","ACME_CI"), bold = TRUE) |>
+  bold(i = which(tbl_all$p_ade   < .05), j = c("P_ADE" ,"ADE_CI" ), bold = TRUE) |>
+  bold(i = which(tbl_all$p_total < .05), j = c("P_Total","Total_CI"), bold = TRUE)
+
+# ── final polish ───────────────────────────────────────────────────────────
+ft |> 
+  font(fontname = "Times New Roman",part = "all") |>
+  fontsize(size = 7, part = "all") |>
+  autofit() |>
+  theme_box()
+```
+
+# SUPPLEMENTAL TABLES AND FIGURES
+**Supplemental Table 1. Baseline Exacerbation Characteristics by Stress Level**
+```{r Baseline Exacerbation Characteristics, warning=FALSE, message=FALSE, echo=FALSE}
+group_order <- c(
+  "Low Stress COPD",
+  "High Stress COPD",
+  "Low Stress TEPS",
+  "High Stress TEPS"
+)
+
+COPD_smoker_data$Group <- factor(
+  COPD_smoker_data$Group,
+  levels = group_order
+)
+
+make_n_pct <- function(num, denom) {
+  pct <- 100 * num / denom
+  paste0(num, " (", sprintf("%.1f", pct), ")")
+}
+
+hcudrug_denom <- tapply(
+  COPD_smoker_data$PEX_HCUDRUG_1_YEAR_BEF,
+  COPD_smoker_data$Group,
+  function(x) sum(!is.na(x))
+)
+
+hcudrug_num <- tapply(
+  COPD_smoker_data$PEX_HCUDRUG_1_YEAR_BEF,
+  COPD_smoker_data$Group,
+  function(x) sum(x >= 2, na.rm = TRUE)
+)
+
+hcudrug_num_all <- c(
+  hcudrug_num,
+  Total = sum(COPD_smoker_data$PEX_HCUDRUG_1_YEAR_BEF >= 2, na.rm = TRUE)
+)
+
+hcudrug_denom_all <- c(
+  hcudrug_denom,
+  Total = sum(!is.na(COPD_smoker_data$PEX_HCUDRUG_1_YEAR_BEF))
+)
+
+hcudrug_values_all <- make_n_pct(
+  hcudrug_num_all,
+  hcudrug_denom_all
+)
+
+
+
+severe_denom <- tapply(
+  COPD_smoker_data$PEX_SEVERE_1_YEAR_BEF,
+  COPD_smoker_data$Group,
+  function(x) sum(!is.na(x))
+)
+
+severe_num <- tapply(
+  COPD_smoker_data$PEX_SEVERE_1_YEAR_BEF,
+  COPD_smoker_data$Group,
+  function(x) sum(x >= 1, na.rm = TRUE)
+)
+
+severe_num_all <- c(
+  severe_num,
+  Total = sum(COPD_smoker_data$PEX_SEVERE_1_YEAR_BEF >= 1, na.rm = TRUE)
+)
+
+severe_denom_all <- c(
+  severe_denom,
+  Total = sum(!is.na(COPD_smoker_data$PEX_SEVERE_1_YEAR_BEF))
+)
+
+severe_values_all <- make_n_pct(
+  severe_num_all,
+  severe_denom_all
+)
+
+
+table1_data <- data.frame(
+  Variables = c(
+    "≥2 total exacerbation 12m prior, n(%)",
+    "≥1 severe exacerbation 12m prior, n(%)"
+  ),
+  
+  rbind(hcudrug_values_all, severe_values_all),
+  
+  stringsAsFactors = FALSE
+)
+
+colnames(table1_data) <- c(
+  "Variables",
+  "COPD_Low",
+  "COPD_High",
+  "NoCOPD_Low",
+  "NoCOPD_High",
+  "Total"
+)
+
+rownames(table1_data) <- NULL
+
+table1_data <- rbind(table1_data, "Up to 1 year after study enrollment")
+
+events_long <- COPD_smoker_data %>%
+  dplyr::select(Group,
+         Total = PEX_HCUDRUG_1_YEAR_AFT,
+         Severe  = PEX_SEVERE_1_YEAR_AFT,
+         days    = NUM_DAYS_AFTER) %>%
+  pivot_longer(cols = c(Total, Severe),
+               names_to = "Event",
+               values_to = "Count")
+
+events_long_all <- events_long %>%
+  mutate(Group = "All") %>%
+  bind_rows(events_long)
+
+rate_summary <- events_long_all %>%
+  group_by(Group, Event) %>%
+  summarise(
+    person_years = sum(days, na.rm = TRUE) / 365.25,
+    event_count  = sum(Count, na.rm = TRUE),
+    
+    n_sum = sum(Count, na.rm = TRUE),
+    n_nonmissing = sum(!is.na(Count)),
+    n_ge_1 = sum(Count >= 1, na.rm = TRUE),
+    pct_ge_1 = 100 * n_ge_1 / n_nonmissing,
+    
+    ge_1_n_pct = sprintf(
+      "%d (%.1f%%)",
+      n_ge_1,
+      pct_ge_1
+    ),
+    
+    mean_count = mean(Count, na.rm = TRUE),
+    sd_count   = sd(Count, na.rm = TRUE),
+    min_count  = min(Count, na.rm = TRUE),
+    max_count  = max(Count, na.rm = TRUE),
+    
+    mean_sd_min_max = sprintf(
+      "%.2f (%.2f) [%g, %g]",
+      mean_count,
+      sd_count,
+      min_count,
+      max_count
+    ),
+    
+    rate_ci = list(
+      bootstrap_rate(Count, days)
+    ),
+    .groups = "drop"
+  ) %>%
+  unnest_wider(rate_ci) %>%
+  mutate(
+    Mean_CI = sprintf("%.2f (%.2f, %.2f)", y, ymin, ymax)
+  ) %>%
+  mutate(
+    Group = factor(Group,
+                   levels = c("Low Stress COPD", "High Stress COPD",
+                              "Low Stress TEPS", "High Stress TEPS",
+                              "All"))
+  )
+
+rate_summary <- rate_summary %>%
+  dplyr::select(
+    Group,
+    Event,
+    person_years,
+    event_count,
+    mean_sd_min_max,
+    ge_1_n_pct,
+    n_sum,
+    Mean_CI
+  )  %>%
+  mutate(
+    Group = factor(Group,
+                   levels = c("Low Stress COPD", "High Stress COPD",
+                              "Low Stress TEPS", "High Stress TEPS",
+                              "All"))
+  ) %>%
+  mutate(
+    Event = factor(Event,
+                   levels = c("Total", "Severe"))
+  ) 
+
+rate_table <- rate_summary %>%
+  dplyr::select(Group, Event, person_years, mean_sd_min_max, ge_1_n_pct, event_count, Mean_CI) %>%
+  mutate(
+    event_count = as.character(event_count),
+    person_years = as.character(round(person_years, 2)),
+  ) %>%
+  pivot_longer(cols = c(person_years, mean_sd_min_max, ge_1_n_pct, event_count, Mean_CI),
+               names_to = "Metric",
+               values_to = "Value")  %>%
+  arrange(Event) %>%
+  mutate(Event_Metric = paste0(Event, "_", Metric)) %>%
+  dplyr::select(Group, Event_Metric, Value) %>%
+  pivot_wider(
+    names_from = Group,
+    values_from = Value,
+    names_sort = T
+  )
+
+names(rate_table) <- names(table1_data)
+rate_table = rate_table[-6,]
+
+rate_table[,1] <- c(
+  "Total person-years 12m after SSP date",
+  "Total exacerbations 12m after SSP date, mean (SD) [min, max]",
+  "≥1 treated exacerbation 12m after SSP date, n (%)",
+  "Total exacerbation counts 12m after SSP date",
+  "Annualized exacerbation rate for treated exacerbations 12m after SSP date",
+  "Severe exacerbations 12m after SSP date, mean (SD) [min, max]",
+  "≥1 severe exacerbation 12m after SSP date, n (%)",
+  "Severe exacerbation counts 12m after SSP date",
+  "Annualized exacerbation rate for severe exacerbations 12m after SSP date"
+)
+
+table1_data <- rbind(table1_data, rate_table)
+
+
+ft <- flextable(table1_data)
+
+ft <- ft %>%
+  set_header_labels(
+    Variables = "",
+    COPD_Low = "N=194 (62.4%)",
+    COPD_High = "N=117 (37.6%)",
+    NoCOPD_Low = "N=97 (21.2%)",
+    NoCOPD_High = "N=49 (1.07%)",
+    Total = ""
+  ) %>%
+  add_header_row(
+    values = c(
+      "",
+      "Low Stress\n(PSS 0-13)",
+      "High Stress\n(PSS 14-40)",
+      "Low Stress\n(PSS 0-13)",
+      "High Stress\n(PSS 14-40)",
+      ""
+    ),
+    colwidths = c(1, 1, 1, 1, 1, 1)
+  ) %>%
+  add_header_row(
+    values = c(
+      "Variables",
+      "Tobacco Exposed with COPD\nN=311",
+      "Tobacco Exposed without COPD\nN=146",
+      "Total\nN=457"
+    ),
+    colwidths = c(1, 2, 2, 1)
+  ) %>%
+  add_body_row(
+    values = "One year prior to study enrollment",
+    colwidths = 6,
+    top = TRUE
+  ) %>%
+  theme_box() %>%
+  merge_h(i = 4, part = "body") %>%
+  # merge_v(j = 6, part = "header") %>%
+  align(align = "center", part = "all") %>%
+  valign(valign = "center", part = "all") %>%
+  bold(part = "header") %>%
+  bold(i = c(1,4), part = "body") %>%
+  bg(i = c(1,2), part = "header", bg = "#D9D9D9") %>%
+  bg(i = c(1,4), part = "body", bg = "#D9D9D9") %>%
+  fontsize(size = 10, part = "all") %>%
+  fontsize(size = 11, part = "header") %>%
+  width(j = 1, width = 1.6) %>%
+  width(j = 2:6, width = 1.4) %>%
+  # height_all(height = 0.45, part = "header") %>%
+  # height(i = 1, height = 0.45, part = "body") %>%
+  # height(i = 2:3, height = 0.85, part = "body") %>% 
+  font(fontname = "Times New Roman",part = "all") %>%
+  fontsize(size = 7, part = "all") %>%
+  autofit()
+
+ft
+```
+
+\newpage
+
+**Supplemental Table 2a. Unadjusted association between perceived stress and exacerbations in the following 12 months in Tobacco Exposed with and without COPD groups (Logistic regression) **
+```{r (logistic unadjusted) Association of Stress with all types exacerbations, eval=TRUE, warning=FALSE, message=FALSE, echo=FALSE}
+nmodel <- 2
+
+# Get number of observations for each model
+COPD_n_obs <- nrow(model.frame(COPD_HCUDRUG_logit_models$unadjusted_model1))
+# nrow(model.frame(COPD_HCUDRUG_logit_models$unadjusted_model1))
+# nrow(model.frame(COPD_SEVERE_logit_models$unadjusted_model1))
+
+# Extract and merge results
+COPD_results <- list()
+# COPD_results[[1]] <- get_model_results(COPD_TOT_logit_models$unadjusted_model1)
+COPD_results[[1]] <- get_model_results(COPD_HCUDRUG_logit_models$unadjusted_model1)
+COPD_results[[2]] <- get_model_results(COPD_SEVERE_logit_models$unadjusted_model1)
+
+# Merge by Variable
+results_df <- reduce(seq_along(COPD_results), function(df, i) {
+  suffix <- paste0("_M", i)
+  COPD_results[[i]] <- rename_with(COPD_results[[i]], ~ paste0(., suffix), -Variable)
+  if (i == 1) COPD_results[[i]] else full_join(df, COPD_results[[i]], by = "Variable")
+}, .init = COPD_results[[1]])
+
+results_df$Variable <- c("Perceived Stress")
+
+# Convert to data.frame for flextable
+results_df <- as.data.frame(results_df)
+
+model_labels <- c("Total Exacerbations", "Severe Exacerbations")
+results_df <- rbind(c("Variable", rep(model_labels, each = 2)),
+                    c(NA, rep(c("OR (95% CI)", "P-value"), times = nmodel)),
+                    results_df)
+
+#### For smokers data
+# Get number of observations for each model
+Smokers_n_obs <- nrow(model.frame(Smokers_HCUDRUG_logit_models$unadjusted_model1))
+# nrow(model.frame(Smokers_HCUDRUG_logit_models$unadjusted_model1))
+# nrow(model.frame(Smokers_SEVERE_logit_models$unadjusted_model1))
+
+# Extract and merge results
+Smokers_results <- list()
+# Smokers_results[[1]] <- get_model_results(Smokers_TOT_logit_models$unadjusted_model1)
+Smokers_results[[1]] <- get_model_results(Smokers_HCUDRUG_logit_models$unadjusted_model1)
+Smokers_results[[2]] <- get_model_results(Smokers_SEVERE_logit_models$unadjusted_model1)
+
+# Merge by Variable
+Smokers_results_df <- reduce(seq_along(Smokers_results), function(df, i) {
+  suffix <- paste0("_M", i)
+  Smokers_results[[i]] <- rename_with(Smokers_results[[i]], ~ paste0(., suffix), -Variable)
+  if (i == 1) Smokers_results[[i]] else full_join(df, Smokers_results[[i]], by = "Variable")
+}, .init = Smokers_results[[1]])
+
+Smokers_results_df$Variable <- c("Perceived Stress")
+
+results_df <- rbind(results_df,
+                    rep(paste0("All Exacerbations Severities in Tobacco Exposed with preserved spirometry group  (n=",Smokers_n_obs,")"), 2 * nmodel + 1),
+                    c("Variable", rep(model_labels, each = 2)),
+                    c(NA, rep(c("OR (95% CI)", "P-value"), times = nmodel)),
+                    Smokers_results_df)
+
+typology_header = data.frame(
+  col_keys = colnames(results_df),
+  what = rep(paste0("All Exacerbations Severities in COPD (n=",COPD_n_obs,")"), 2 * nmodel + 1),
+  stringsAsFactors = FALSE
+)
+
+# Create flextable
+ft <- flextable(results_df) %>%
+  set_header_df(mapping = typology_header, key = "col_keys") %>%
+  merge_h(part = "header") %>%
+  merge_h(i = c(1,4)) %>%
+  bold(i = c(1), part = "body") %>%
+  bold(part = "header") %>%
+  bg(bg="#EEEEEE", part = "header") %>%
+  bold(i = 4, part = "body") %>%
+  bg(i = 4, bg="#EEEEEE", part = "body") %>%
+  theme_box() %>%
+  align(align = "center",part = "all")
+
+for (i in 1:nmodel) {
+  p_col <- paste0("P_value_M", i)
+  or_col <- paste0("OR_CI_M", i)
+
+  sig_idx <- which(as.numeric(gsub("<", "", results_df[[p_col]])) <= 0.05)
+
+  ft <- ft %>%
+    bold(i = sig_idx, j = or_col, part = "body") %>%
+    bold(i = sig_idx, j = p_col, part = "body")
+}
+
+
+ft <- ft %>% font(fontname = "Times New Roman",part = "all") %>%
+  fontsize(size = 7, part = "all") %>%
+  autofit()
+
+ft
+```
+
+**Supplemental Table 2b. Unadjusted negative binomial regression analysis of the association between perceived stress and exacerbations of all severities in the following 12 months**
+```{r (NB unadjusted) Association of Stress with all types exacerbations, include=TRUE, warning=FALSE, message=FALSE, echo=FALSE}
+nmodel <- 2
+
+# Get number of observations for each model
+COPD_n_obs <- nrow(model.frame(COPD_HCUDRUG_NB_models$unadjusted_model1))
+# nrow(model.frame(COPD_HCUDRUG_NB_models$unadjusted_model1))
+# nrow(model.frame(COPD_SEVERE_NB_models$unadjusted_model1))
+
+# Extract and merge results
+COPD_results <- list()
+# COPD_results[[1]] <- get_model_results(COPD_TOT_NB_models$unadjusted_model1)
+COPD_results[[1]] <- get_model_results(COPD_HCUDRUG_NB_models$unadjusted_model1)
+COPD_results[[2]] <- get_model_results(COPD_SEVERE_NB_models$unadjusted_model1)
+
+# Merge by Variable
+results_df <- reduce(seq_along(COPD_results), function(df, i) {
+  suffix <- paste0("_M", i)
+  COPD_results[[i]] <- rename_with(COPD_results[[i]], ~ paste0(., suffix), -Variable)
+  if (i == 1) COPD_results[[i]] else full_join(df, COPD_results[[i]], by = "Variable")
+}, .init = COPD_results[[1]])
+
+results_df$Variable <- c("Perceived Stress")
+
+# Convert to data.frame for flextable
+results_df <- as.data.frame(results_df)
+
+model_labels <- c("Total Exacerbations", "Severe Exacerbations")
+results_df <- rbind(c("Variable", rep(model_labels, each = 2)),
+                    c(NA, rep(c("IRR (95% CI)", "P-value"), times = nmodel)),
+                    results_df)
+
+#### For smokers data
+# Get number of observations for each model
+Smokers_n_obs <- nrow(model.frame(Smokers_HCUDRUG_NB_models$unadjusted_model1))
+# nrow(model.frame(Smokers_HCUDRUG_NB_models$unadjusted_model1))
+# nrow(model.frame(Smokers_SEVERE_NB_models$unadjusted_model1))
+
+# Extract and merge results
+Smokers_results <- list()
+# Smokers_results[[1]] <- get_model_results(Smokers_TOT_NB_models$unadjusted_model1)
+Smokers_results[[1]] <- get_model_results(Smokers_HCUDRUG_NB_models$unadjusted_model1)
+Smokers_results[[2]] <- get_model_results(Smokers_SEVERE_NB_models$unadjusted_model1)
+
+# Merge by Variable
+Smokers_results_df <- reduce(seq_along(Smokers_results), function(df, i) {
+  suffix <- paste0("_M", i)
+  Smokers_results[[i]] <- rename_with(Smokers_results[[i]], ~ paste0(., suffix), -Variable)
+  if (i == 1) Smokers_results[[i]] else full_join(df, Smokers_results[[i]], by = "Variable")
+}, .init = Smokers_results[[1]])
+
+Smokers_results_df$Variable <- c("Perceived Stress")
+
+results_df <- rbind(results_df,
+                    rep(paste0("All Exacerbations Severities in Tobacco Exposed with preserved spirometry group  (n=",Smokers_n_obs,")"), 2 * nmodel + 1),
+                    c("Variable", rep(model_labels, each = 2)),
+                    c(NA, rep(c("IRR (95% CI)", "P-value"), times = nmodel)),
+                    Smokers_results_df)
+
+typology_header = data.frame(
+  col_keys = colnames(results_df),
+  what = rep(paste0("All Exacerbations Severities in COPD (n=",COPD_n_obs,")"), 2 * nmodel + 1),
+  stringsAsFactors = FALSE
+)
+
+# Create flextable
+ft <- flextable(results_df) %>%
+  set_header_df(mapping = typology_header, key = "col_keys") %>%
+  merge_h(part = "header") %>%
+  merge_h(i = c(1,4)) %>%
+  bold(i = c(1), part = "body") %>%
+  bold(part = "header") %>%
+  bg(bg="#EEEEEE", part = "header") %>%
+  bold(i = 4, part = "body") %>%
+  bg(i = 4, bg="#EEEEEE", part = "body") %>%
+  theme_box() %>%
+  align(align = "center",part = "all")
+
+for (i in 1:nmodel) {
+  p_col <- paste0("P_value_M", i)
+  or_col <- paste0("OR_CI_M", i)
+  
+  sig_idx <- which(as.numeric(gsub("<", "", results_df[[p_col]])) <= 0.05)
+  
+  ft <- ft %>%
+    bold(i = sig_idx, j = or_col, part = "body") %>%
+    bold(i = sig_idx, j = p_col, part = "body")
+}
+
+
+ft <- ft %>% font(fontname = "Times New Roman",part = "all") %>%
+  fontsize(size = 7, part = "all") %>%
+  autofit()
+
+ft
+```
+
+
+
+**Supplemental Table 3. Association between perceived stress and total exacerbations in the following 12 months in Tobacco Exposed with COPD (Logistic Regression)**
+```{r (logistic total) Association of Stress with total exacerbations, include=TRUE, warning=FALSE, message=FALSE, echo=FALSE}
+nmodel <- length(COPD_HCUDRUG_logit_models)
+
+# Get number of observations for each model
+n_obs <- sapply(COPD_HCUDRUG_logit_models, function(m) nrow(model.frame(m)))
+
+# Extract and merge results
+count_results <- lapply(COPD_HCUDRUG_logit_models, get_model_results)
+AIC_vals <- round(sapply(COPD_HCUDRUG_logit_models, AIC), 1)
+
+# Merge by Variable
+results_df <- reduce(seq_along(count_results), function(df, i) {
+  suffix <- paste0("_M", i)
+  count_results[[i]] <- rename_with(count_results[[i]], ~ paste0(., suffix), -Variable)
+  if (i == 1) count_results[[i]] else full_join(df, count_results[[i]], by = "Variable")
+}, .init = count_results[[1]])
+
+results_df$Variable <- c("Perceived Stress \n (Continuous)", "Age", "Sex", "Prior frequent exacerbation history", "Number of Follow-up Days", "Income")
+
+# Convert to data.frame for flextable
+results_df <- as.data.frame(results_df)
+# ---- Add AIC row ----
+AIC_row <- c(
+  "AIC",
+  as.vector(rbind(AIC_vals, rep("", nmodel)))
+)
+
+results_df <- rbind(results_df, AIC_row)
+
+model_labels <- paste0("Model ", seq_along(COPD_HCUDRUG_logit_models), " (n=", n_obs, ")")
+results_df <- rbind(c("Variable", rep(model_labels, each = 2)), 
+                    c(NA, rep(c("OR (95% CI)", "P-value"), times = nmodel)),
+                    results_df)
+
+
+typology_header = data.frame(
+  col_keys = colnames(results_df),
+  what = rep("Treated Exacerbations",2*nmodel + 1),
+  stringsAsFactors = FALSE )
+
+# Create flextable
+ft <- flextable(results_df) %>%
+  set_header_df(mapping = typology_header, key = "col_keys") %>%
+  merge_h(part = "header") %>%
+  merge_h(i = c(1)) %>%
+  bold(i = c(1), part = "body") %>%
+  bold(part = "header") %>%
+  bg(bg="#EEEEEE", part = "header") %>%
+  theme_box() %>%
+  align(align = "center",part = "all")
+
+for (i in 1:nmodel) {
+  p_col <- paste0("P_value_M", i)
+  or_col <- paste0("OR_CI_M", i)
+  
+  sig_idx <- which(as.numeric(gsub("<", "", results_df[[p_col]])) <= 0.05)
+  
+  ft <- ft %>%
+    bold(i = sig_idx, j = or_col, part = "body") %>%
+    bold(i = sig_idx, j = p_col, part = "body")
+}
+
+
+ft <- ft %>% font(fontname = "Times New Roman",part = "all") %>% 
+  fontsize(size = 6, part = "all") %>% 
+  autofit()
+
+ft
+```
+
+Models 1-3: Unadjusted
+
+Model 4: exacerbation ~ PSS + age + sex + prior exacerbation history + Number of follow up days 
+
+Model 5: exacerbation ~ PSS + age + sex + prior exacerbation history + Number of follow up days + income (Sensitivity Analysis)
+
+\newpage 
+
+**Supplemental Table 4. Association between perceived stress and total exacerbations in the following 12 months in Tobacco Exposed with COPD (Negative Binomial Regression)**
+```{r (NB total) Association of Stress with total exacerbations, eval=TRUE, warning=FALSE, message=FALSE, echo=FALSE}
+nmodel <- length(COPD_HCUDRUG_NB_models)
+
+# Get number of observations for each model
+n_obs <- sapply(COPD_HCUDRUG_NB_models, function(m) nrow(model.frame(m)))
+
+# Extract and merge results
+count_results <- lapply(COPD_HCUDRUG_NB_models, get_model_results)
+AIC_vals <- round(sapply(COPD_HCUDRUG_NB_models, AIC), 1)
+
+# Merge by Variable
+results_df <- reduce(seq_along(count_results), function(df, i) {
+  suffix <- paste0("_M", i)
+  count_results[[i]] <- rename_with(count_results[[i]], ~ paste0(., suffix), -Variable)
+  if (i == 1) count_results[[i]] else full_join(df, count_results[[i]], by = "Variable")
+}, .init = count_results[[1]])
+
+results_df$Variable <- c("Perceived Stress \n (Continuous)", "Age", "Sex", "Prior frequent exacerbation history", "Income")
+
+# Convert to data.frame for flextable
+results_df <- as.data.frame(results_df)
+# ---- Add AIC row ----
+AIC_row <- c(
+  "AIC",
+  as.vector(rbind(AIC_vals, rep("", nmodel)))
+)
+
+results_df <- rbind(results_df, AIC_row)
+
+model_labels <- paste0("Model ", seq_along(COPD_HCUDRUG_NB_models), " (n=", n_obs, ")")
+results_df <- rbind(c("Variable", rep(model_labels, each = 2)), 
+                    c(NA, rep(c("IRR (95% CI)", "P-value"), times = nmodel)),
+                    results_df)
+
+typology_header = data.frame(
+  col_keys = colnames(results_df),
+  what = rep("Total Exacerbations",2*nmodel + 1),
+  stringsAsFactors = FALSE )
+
+# Create flextable
+ft <- flextable(results_df) %>%
+  set_header_df(mapping = typology_header, key = "col_keys") %>%
+  merge_h(part = "header") %>%
+  merge_h(i = c(1)) %>%
+  bold(i = c(1), part = "body") %>%
+  bold(part = "header") %>%
+  bg(bg="#EEEEEE", part = "header") %>%
+  theme_box() %>%
+  align(align = "center",part = "all")
+
+for (i in 1:nmodel) {
+  p_col <- paste0("P_value_M", i)
+  or_col <- paste0("OR_CI_M", i)
+  
+  sig_idx <- which(as.numeric(gsub("<", "", results_df[[p_col]])) <= 0.05)
+  
+  ft <- ft %>%
+    bold(i = sig_idx, j = or_col, part = "body") %>%
+    bold(i = sig_idx, j = p_col, part = "body")
+}
+
+
+ft <- ft %>% font(fontname = "Times New Roman",part = "all") %>% 
+  fontsize(size = 6, part = "all") %>% 
+  autofit()
+
+ft
+```
+
+Offset: Number of follow-up days
+
+Models 1-3: Unadjusted
+
+Model 4: exacerbation ~ PSS + age + sex + prior exacerbation history 
+
+Model 5: exacerbation ~ PSS + age + sex + prior exacerbation history + income (Sensitivity Analysis)
+
+
+# Appendix A. Statistical Methods: Exacerbation Count Modeling 
+```{r (NB total) Vuong test, eval=FALSE, warning=FALSE, message=FALSE, echo=FALSE}
+COPD_HCUDRUG_ZINB_model = zeroinfl(formula = PEX_HCUDRUG_1_YEAR_AFT ~ PSS + AGESSP + GENDER + prior_exac_category + offset(log(NUM_DAYS_AFTER)) | PSS + AGESSP + GENDER, data = COPD_data, dist = "negbin")
+
+vuong(COPD_HCUDRUG_ZINB_model, COPD_HCUDRUG_NB_models$adjusted_model2)
+```
+
+To account for excess zeros in the count outcome variable, we fitted a Zero-Inflated Negative Binomial (ZINB) model using the `zeroinfl()` function from the `pscl` package in R. The model specifies the count component for the number of treated exacerbations as a function of perceived stress score, age, gender, and the log of the number of follow-up days as an offset. The zero-inflation component includes the same predictors. To evaluate whether the ZINB model provides a significantly better fit than a standard Negative Binomial (NB) model, we conducted the Vuong test. The result showed no significant difference between the two models (AIC-corrected p-value = 0.23), indicating that the ZINB model is not significantly better than the NB model. In fact, the BIC-corrected p-value (< 0.001) favored the simpler NB model, indicating that the standard NB model provides a significantly better fit than the ZINB model.
+
+\newpage
+
+# Sensitivity Analysis (Binary PSS)
+
+**Sensitivity Analysis: Association of Stress (Binary) with Symptoms in in Tobacco Exposed with and without COPD groups**
+```{r SA: Association of Stress with Symptoms, include=TRUE, warning=FALSE, message=FALSE, echo=FALSE}
+nmodel <- 4
+npats <- numeric(nmodel)
+
+# Model 1: CAT continuous
+model1 <- lm(COPDSCORE_SSP ~ PSS_group + AGESSP + GENDER + prior_exac_category, data = COPD_data)
+sum1 <- summary(model1)
+npats[1] <- nobs(model1)
+
+# Model 2: CAT >=10 logistic
+model2 <- glm(ifelse(COPDSCORE_SSP >= 10, 1, 0) ~ PSS_group + AGESSP + GENDER + prior_exac_category,
+              data = COPD_data, family = binomial)
+
+sum2 <- summary(model2)
+npats[2] <- nobs(model2)
+
+# Model 3: SGRQ continuous
+model3 <- lm(SGR_TOTALSCORE_V5_A ~ PSS_group + AGESSP + GENDER + prior_exac_category, data = COPD_data)
+sum3 <- summary(model3)
+npats[3] <- nobs(model3)
+
+# Model 4: MMRC >=2 logistic
+model4 <- glm(ifelse(MRC1_V5 >= 2, 1, 0) ~ PSS_group + AGESSP + GENDER + prior_exac_category,
+              data = COPD_data, family = binomial)
+
+sum4 <- summary(model4)
+npats[4] <- nobs(model4)
+
+
+# Continuous models
+beta1  <- sum1$coefficients["PSS_group","Estimate"]
+p1     <- sum1$coefficients["PSS_group","Pr(>|t|)"]
+CI1    <- confint(model1)["PSS_group",]
+
+beta3  <- sum3$coefficients["PSS_group","Estimate"]
+p3     <- sum3$coefficients["PSS_group","Pr(>|t|)"]
+CI3    <- confint(model3)["PSS_group",]
+
+# Logistic CAT>=10
+OR2    <- exp(sum2$coefficients["PSS_group","Estimate"])
+CI2    <- exp(confint(model2)["PSS_group",])
+p2     <- sum2$coefficients["PSS_group","Pr(>|z|)"]
+
+# Logistic MMRC
+OR4    <- exp(sum4$coefficients["PSS_group","Estimate"])
+CI4    <- exp(confint(model4)["PSS_group",])
+p4     <- sum4$coefficients["PSS_group","Pr(>|z|)"]
+
+results_df <- data.frame(
+  Variable = "Perceived Stress (Binary)",
+  
+  Beta1 = sprintf("%.2f (%.2f, %.2f)", beta1, CI1[1], CI1[2]),
+  P1 = ifelse(p1 < 0.005, "<0.001", sprintf("%.2f", p1)),
+  
+  AOR2 = sprintf("%.2f (%.2f, %.2f)", OR2, CI2[1], CI2[2]),
+  P2 = ifelse(p2 < 0.005, "<0.001", sprintf("%.2f", p2)),
+  
+  Beta3 = sprintf("%.2f (%.2f, %.2f)", beta3, CI3[1], CI3[2]),
+  P3 = ifelse(p3 < 0.005, "<0.001", sprintf("%.2f", p3)),
+  
+  AOR4 = sprintf("%.2f (%.2f, %.2f)", OR4, CI4[1], CI4[2]),
+  P4 = ifelse(p4 < 0.005, "<0.001", sprintf("%.2f", p4))
+)
+
+results_df <- rbind(
+  c(NA,
+    rep(paste0("CAT Score (n=", npats[1], ")"), 2),
+    rep(paste0("CAT ≥10 (n=", npats[2], ")"), 2),
+    rep(paste0("SGRQ Score (n=", npats[3], ")"), 2),
+    rep(paste0("MMRC ≥2 (n=", npats[4], ")"), 2)
+  ),
+  c(NA,
+    "Beta (95% CI)", "P-value",
+    "AOR (95% CI)", "P-value",
+    "Beta (95% CI)", "P-value",
+    "AOR (95% CI)", "P-value"
+  ),
+  results_df
+)
+
+
+######## smoker
+
+# Model 1: CAT continuous
+model1 <- lm(COPDSCORE_SSP ~ PSS_group + AGESSP + GENDER + prior_exac_category, data = Smokers_data)
+sum1 <- summary(model1)
+npats[1] <- nobs(model1)
+
+# Model 2: CAT >=10 logistic
+model2 <- glm(ifelse(COPDSCORE_SSP >= 10, 1, 0) ~ PSS_group + AGESSP + GENDER + prior_exac_category,
+              data = Smokers_data, family = binomial)
+
+sum2 <- summary(model2)
+npats[2] <- nobs(model2)
+
+# Model 3: SGRQ continuous
+model3 <- lm(SGR_TOTALSCORE_V5_A ~ PSS_group + AGESSP + GENDER + prior_exac_category, data = Smokers_data)
+sum3 <- summary(model3)
+npats[3] <- nobs(model3)
+
+# Model 4: MMRC >=2 logistic
+model4 <- glm(ifelse(MRC1_V5 >= 2, 1, 0) ~ PSS_group + AGESSP + GENDER + prior_exac_category,
+              data = Smokers_data, family = binomial)
+
+sum4 <- summary(model4)
+npats[4] <- nobs(model4)
+
+
+# Continuous models
+beta1  <- sum1$coefficients["PSS_group","Estimate"]
+p1     <- sum1$coefficients["PSS_group","Pr(>|t|)"]
+CI1    <- confint(model1)["PSS_group",]
+
+beta3  <- sum3$coefficients["PSS_group","Estimate"]
+p3     <- sum3$coefficients["PSS_group","Pr(>|t|)"]
+CI3    <- confint(model3)["PSS_group",]
+
+# Logistic CAT>=10
+OR2    <- exp(sum2$coefficients["PSS_group","Estimate"])
+CI2    <- exp(confint(model2)["PSS_group",])
+p2     <- sum2$coefficients["PSS_group","Pr(>|z|)"]
+
+# Logistic MMRC
+OR4    <- exp(sum4$coefficients["PSS_group","Estimate"])
+CI4    <- exp(confint(model4)["PSS_group",])
+p4     <- sum4$coefficients["PSS_group","Pr(>|z|)"]
+
+
+results_df <- rbind(results_df,
+                    c(NA,rep("Tobacco Exposed without COPD group",8)),
+                    c(NA,
+                      rep(paste0("CAT Score (n=", npats[1], ")"), 2),
+                      rep(paste0("CAT ≥10 (n=", npats[2], ")"), 2),
+                      rep(paste0("SGRQ Score (n=", npats[3], ")"), 2),
+                      rep(paste0("MMRC ≥2 (n=", npats[4], ")"), 2)
+                    ),
+                    c(NA,
+                      "Beta (95% CI)", "P-value",
+                      "AOR (95% CI)", "P-value",
+                      "Beta (95% CI)", "P-value",
+                      "AOR (95% CI)", "P-value"
+                    ),
+                    data.frame(
+                      Variable = "Perceived Stress (continuous)",
+                      
+                      Beta1 = sprintf("%.2f (%.2f, %.2f)", beta1, CI1[1], CI1[2]),
+                      P1 = ifelse(p1 < 0.005, "<0.001", sprintf("%.2f", p1)),
+                      
+                      AOR2 = sprintf("%.2f (%.2f, %.2f)", OR2, CI2[1], CI2[2]),
+                      P2 = ifelse(p2 < 0.005, "<0.001", sprintf("%.2f", p2)),
+                      
+                      Beta3 = sprintf("%.2f (%.2f, %.2f)", beta3, CI3[1], CI3[2]),
+                      P3 = ifelse(p3 < 0.005, "<0.001", sprintf("%.2f", p3)),
+                      
+                      AOR4 = sprintf("%.2f (%.2f, %.2f)", OR4, CI4[1], CI4[2]),
+                      P4 = ifelse(p4 < 0.005, "<0.001", sprintf("%.2f", p4))
+                    ))
+
+
+typology_header = data.frame(
+  col_keys = colnames(results_df),
+  what = c("Variable", rep("Tobacco Exposed with COPD group", 8)),
+  stringsAsFactors = FALSE
+)
+
+# Create flextable
+ft <- flextable(results_df) %>%
+  set_header_df(mapping = typology_header, key = "col_keys") %>%
+  merge_h(part = "header") %>%
+  merge_h(i = c(1,4,5)) %>%
+  align(align = "center", part = "all") %>%
+  bold(j = 1, part = "body") %>%
+  bold(i = c(1, 4, 5), part = "body") %>%
+  bold(i = c(3,7), j = c(1:7), part = "body") %>%
+  # bold(i = c(7), part = "body") %>%
+  bold(part = "header") %>%
+  bg(bg="#EEEEEE", part = "header") %>%
+  bg(i = 4, bg="#EEEEEE", part = "body") %>%
+  theme_box() %>%
+  align(align = "center",part = "all") %>%
+  font(fontname = "Times New Roman",part = "all") %>% 
+  fontsize(size = 8, part = "all") %>% 
+  autofit()
+
+ft
+
+```
+
+\newpage
+**Sensitivity Analysis: Mediation Analysis Results of Perceived Stress (Binary) Predicting Symptoms and Exacerbations Through Air Trapping in Tobacco Exposed with COPD**
+```{r SA: Mediation Analysis COPD, include=TRUE, warning=FALSE, message=FALSE, echo=FALSE}
+stand_data <- data %>%
+  mutate(across(c(COPDSCORE_SSP, SGR_TOTALSCORE_V5_A, BOTH_PCT_BELOW_EQUAL_856, PSS_group, AGESSP, GENDER), scale))
+
+stand_data <- stand_data %>% mutate(
+  Y_TOT = ifelse(!is.na(PEX_TOT_1_YEAR_AFT) & PEX_TOT_1_YEAR_AFT >= 1, 1, ifelse(PEX_TOT_1_YEAR_AFT == 0, 0, NA)),
+  Y_HCUDRUG = ifelse(!is.na(PEX_HCUDRUG_1_YEAR_AFT) & PEX_HCUDRUG_1_YEAR_AFT >= 1, 1, ifelse(PEX_HCUDRUG_1_YEAR_AFT == 0, 0, NA)),
+  Y_SEVERE = ifelse(!is.na(PEX_SEVERE_1_YEAR_AFT) & PEX_SEVERE_1_YEAR_AFT >= 1, 1, ifelse(PEX_SEVERE_1_YEAR_AFT == 0, 0, NA)),
+  Y_HOSP = ifelse(!is.na(PEX_HOSP_1_YEAR_AFT) & PEX_HOSP_1_YEAR_AFT >= 1, 1, ifelse(PEX_HOSP_1_YEAR_AFT == 0, 0, NA))
+)
+
+COPD_stand_data <- subset(stand_data, Group == "Low Stress COPD" | Group == "High Stress COPD")
+
+# ── helper: pretty p‑value text ────────────────────────────────────────────
+fmt_p <- function(p) ifelse(is.na(p), "",
+                            ifelse(p < .005, "< 0.001",
+                                   sprintf("%.2f", p)))
+
+# ── helper that runs SEM and returns two rows ──────────────────────────────
+run_sem_extract <- function(outcome_var, outcome_label, data){
+  model_txt <- glue('
+      CURRENT_SMOKER_V5 ~ a1*PSS_group + c1*AGESSP + c2*GENDER +c3*prior_exac_category
+      BOTH_PCT_BELOW_EQUAL_856 ~ a2*PSS_group + c4*AGESSP + c5*GENDER + c6*prior_exac_category
+      {outcome_var} ~ cprime*PSS_group + b1*Smoking_Pack_Years_V5 + b2*BOTH_PCT_BELOW_EQUAL_856
+                      + d1*AGESSP + d2*GENDER + d3*prior_exac_category
+
+      ind1 := a1 * b1
+      ind2 := a2 * b2
+      ade  := cprime
+      total := cprime + ind1 + ind2
+  ')
+  fit <- sem(model_txt,
+             data     = data,
+             ordered  = if(!outcome_var %in% c("COPDSCORE_SSP","SGR_TOTALSCORE_V5_A"))
+               c("CURRENT_SMOKER_V5", outcome_var) else NULL,
+             estimator = if(!outcome_var %in% c("COPDSCORE_SSP","SGR_TOTALSCORE_V5_A"))
+               "WLSMV" else "ML")
+  
+  pe <- parameterEstimates(fit)
+  
+  med_names <- c(ind1 = "Smoking"      ,
+                 ind2 = "Air Trapping")
+  
+  indirect <- pe |>
+    filter(label %in% names(med_names)) |>
+    mutate(
+      Mediator = med_names[label],
+      LCI = est - 1.96*se,
+      UCI = est + 1.96*se
+    ) |>
+    select(Mediator, ACME = est, LCI, UCI, p_acme = pvalue)
+  
+  ade  <- pe |> filter(label == "ade")
+  tot  <- pe |> filter(label == "total")
+  
+  indirect |>
+    transmute(
+      Outcome  = outcome_label,
+      Mediator,
+      ACME_CI  = sprintf("%.2f (%.2f, %.2f)", ACME, LCI, UCI),
+      P_ACME   = fmt_p(p_acme),
+      p_acme,                                # keep numeric for bolding
+      ADE_CI   = sprintf("%.2f (%.2f, %.2f)",
+                         ade$est,
+                         ade$est - 1.96*ade$se,
+                         ade$est + 1.96*ade$se),
+      P_ADE    = fmt_p(ade$pvalue),
+      p_ade    = ade$pvalue,
+      Total_CI = sprintf("%.2f (%.2f, %.2f)",
+                         tot$est,
+                         tot$est - 1.96*tot$se,
+                         tot$est + 1.96*tot$se),
+      P_Total  = fmt_p(tot$pvalue),
+      p_total  = tot$pvalue,
+      PropMed  = sprintf("%.2f", ACME / tot$est)
+    )
+}
+
+# ── run for all outcomes & bind ────────────────────────────────────────────
+tbl_all <- bind_rows(
+  # run_sem_extract("Y_TOT",      "Total exacerbations",   COPD_stand_data),
+  run_sem_extract("Y_HCUDRUG",  "Total exacerbations", COPD_stand_data),
+  # run_sem_extract("Y_SEVERE",   "Severe exacerbations",  COPD_stand_data),
+  run_sem_extract("COPDSCORE_SSP",        "CAT score",   COPD_stand_data),
+  run_sem_extract("SGR_TOTALSCORE_V5_A",  "SGRQ score",  COPD_stand_data)
+)
+
+# ── header spec (unchanged) ────────────────────────────────────────────────
+header_df <- tibble::tribble(
+  ~col_keys,  ~level1,              ~level2,
+  "Outcome",  "Outcome",                   "",
+  "Mediator", "Mediator",                  "",
+  "ACME_CI",  "Indirect Effect",    "ACME (95% CI)",
+  "P_ACME",   "Indirect Effect",    "P‑value",
+  "ADE_CI",   "Direct Effect",      "ADE (95% CI)",
+  "P_ADE",    "Direct Effect",      "P‑value",
+  "Total_CI", "Total Effect",       "Total (95% CI)",
+  "P_Total",  "Total Effect",       "P‑value",
+  "PropMed",  "Proportion Mediated",""
+)
+
+# ── build flextable ────────────────────────────────────────────────────────
+ft <- flextable(tbl_all, col_keys = header_df$col_keys) |>
+  set_header_df(header_df, key = "col_keys") |>
+  bg(bg="#EEEEEE", part = "header") |>
+  merge_h(part = "header") |>
+  merge_v(j = "Outcome",
+          target = c("ADE_CI","P_ADE","Total_CI","P_Total"),
+          part = "body") |>
+  merge_v(j = "Outcome", part = "body") |>
+  align(align = "center", part = "all") |>
+  valign(valign = "center", part = "all")
+
+# ──  make significant results bold  ────────────────────────────────────────
+ft <- ft |>
+  bold(i = which(tbl_all$p_acme  < .05), j = c("P_ACME","ACME_CI"), bold = TRUE) |>
+  bold(i = which(tbl_all$p_ade   < .05), j = c("P_ADE" ,"ADE_CI" ), bold = TRUE) |>
+  bold(i = which(tbl_all$p_total < .05), j = c("P_Total","Total_CI"), bold = TRUE)
+
+# ── final polish ───────────────────────────────────────────────────────────
+ft |> 
+  font(fontname = "Times New Roman",part = "all") |>
+  fontsize(size = 7, part = "all") |>
+  autofit() |>
+  theme_box()
+```
+
+**Sensitivity Analysis: Mediation Analysis Results of Perceived Stress (Binary) Predicting Symptoms and Exacerbations Through Air Trapping in Individuals with a Tobacco Exposed without COPD **
+```{r SA: Mediation Analysis Smoking, include=TRUE, warning=FALSE, message=FALSE, echo=FALSE}
+Smoke_stand_data <- subset(stand_data, Group == "Low Stress TEPS" | Group == "High Stress TEPS")
+
+# ── helper: pretty p‑value text ────────────────────────────────────────────
+fmt_p <- function(p) ifelse(is.na(p), "",
+                            ifelse(p < .005, "< 0.001",
+                                   sprintf("%.2f", p)))
+
+# ── run for all outcomes & bind ────────────────────────────────────────────
+tbl_all <- bind_rows(
+  # run_sem_extract("Y_TOT",      "Total exacerbations",   Smoke_stand_data),
+  run_sem_extract("Y_HCUDRUG",  "Total exacerbations", Smoke_stand_data),
+  # run_sem_extract("Y_SEVERE",   "Severe exacerbations",  Smoke_stand_data),
+  run_sem_extract("COPDSCORE_SSP",        "CAT score",   Smoke_stand_data),
+  run_sem_extract("SGR_TOTALSCORE_V5_A",  "SGRQ score",  Smoke_stand_data)
+)
+
+# ── header spec (unchanged) ────────────────────────────────────────────────
+header_df <- tibble::tribble(
+  ~col_keys,  ~level1,              ~level2,
+  "Outcome",  "Outcome",                   "",
+  "Mediator", "Mediator",                  "",
+  "ACME_CI",  "Indirect Effect",    "ACME (95% CI)",
+  "P_ACME",   "Indirect Effect",    "P‑value",
+  "ADE_CI",   "Direct Effect",      "ADE (95% CI)",
+  "P_ADE",    "Direct Effect",      "P‑value",
+  "Total_CI", "Total Effect",       "Total (95% CI)",
+  "P_Total",  "Total Effect",       "P‑value",
+  "PropMed",  "Proportion Mediated",""
+)
+
+# ── build flextable ────────────────────────────────────────────────────────
+ft <- flextable(tbl_all, col_keys = header_df$col_keys) |>
+  set_header_df(header_df, key = "col_keys") |>
+  bg(bg="#EEEEEE", part = "header") |>
+  merge_h(part = "header") |>
+  merge_v(j = "Outcome",
+          target = c("ADE_CI","P_ADE","Total_CI","P_Total"),
+          part = "body") |>
+  merge_v(j = "Outcome", part = "body") |>
+  align(align = "center", part = "all") |>
+  valign(valign = "center", part = "all")
+
+# ──  make significant results bold  ────────────────────────────────────────
+ft <- ft |>
+  bold(i = which(tbl_all$p_acme  < .05), j = c("P_ACME","ACME_CI"), bold = TRUE) |>
+  bold(i = which(tbl_all$p_ade   < .05), j = c("P_ADE" ,"ADE_CI" ), bold = TRUE) |>
+  bold(i = which(tbl_all$p_total < .05), j = c("P_Total","Total_CI"), bold = TRUE)
+
+# ── final polish ───────────────────────────────────────────────────────────
+ft |> 
+  font(fontname = "Times New Roman",part = "all") |>
+  fontsize(size = 7, part = "all") |>
+  autofit() |>
+  theme_box()
+```
+
+**Sensitivity Analysis: Association between perceived stress (binary) and total exacerbations in the following 12 months in Tobacco Exposed with COPD (Logistic Regression)**
+```{r SA: (logistic total) Association of Stress with total exacerbations, include=TRUE, warning=FALSE, message=FALSE, echo=FALSE}
+# Define model formulas (as actual formula objects, not strings)
+formulas <- list(
+  unadjusted_model1 = as.formula(ifelse(PEX_HCUDRUG_1_YEAR_AFT > 0, 1, 0) ~ PSS_group),
+  unadjusted_model2 = as.formula(ifelse(PEX_HCUDRUG_1_YEAR_AFT > 0, 1, 0) ~ AGESSP),
+  unadjusted_model3 = as.formula(ifelse(PEX_HCUDRUG_1_YEAR_AFT > 0, 1, 0) ~ GENDER),
+  # unadjusted_model4 = as.formula(ifelse(PEX_HCUDRUG_1_YEAR_AFT > 0, 1, 0) ~ NUM_DAYS_AFTER),
+  # adjusted_model = as.formula(ifelse(PEX_HCUDRUG_1_YEAR_AFT > 0, 1, 0) ~ PSS + AGESSP + GENDER + NUM_DAYS_AFTER),
+  adjusted_model2 = as.formula(ifelse(PEX_HCUDRUG_1_YEAR_AFT > 0, 1, 0) ~ PSS_group + AGESSP + GENDER + prior_exac_category + NUM_DAYS_AFTER),
+  adjusted_model3 = as.formula(ifelse(PEX_HCUDRUG_1_YEAR_AFT > 0, 1, 0) ~ PSS_group + AGESSP + GENDER + prior_exac_category + NUM_DAYS_AFTER + DEM4)
+  # model3 = as.formula(ifelse(PEX_HCUDRUG_1_YEAR_AFT > 0, 1, 0) ~ PSS + AGESSP + GENDER + PEX_TOT_1_YEAR_BEF)
+)
+
+# Fit models
+COPD_HCUDRUG_logit_models <- lapply(formulas, function(f) glm(f, data = COPD_data, family = binomial(link = "logit")))
+
+nmodel <- length(COPD_HCUDRUG_logit_models)
+
+# Get number of observations for each model
+n_obs <- sapply(COPD_HCUDRUG_logit_models, function(m) nrow(model.frame(m)))
+
+# Extract and merge results
+count_results <- lapply(COPD_HCUDRUG_logit_models, get_model_results)
+AIC_vals <- round(sapply(COPD_HCUDRUG_logit_models, AIC), 1)
+
+# Merge by Variable
+results_df <- reduce(seq_along(count_results), function(df, i) {
+  suffix <- paste0("_M", i)
+  count_results[[i]] <- rename_with(count_results[[i]], ~ paste0(., suffix), -Variable)
+  if (i == 1) count_results[[i]] else full_join(df, count_results[[i]], by = "Variable")
+}, .init = count_results[[1]])
+
+results_df$Variable <- c("Perceived Stress \n (Binary)", "Age", "Sex", "Prior frequent exacerbation history", "Number of Follow-up Days", "Income")
+
+# Convert to data.frame for flextable
+results_df <- as.data.frame(results_df)
+# ---- Add AIC row ----
+AIC_row <- c(
+  "AIC",
+  as.vector(rbind(AIC_vals, rep("", nmodel)))
+)
+
+results_df <- rbind(results_df, AIC_row)
+
+model_labels <- paste0("Model ", seq_along(COPD_HCUDRUG_logit_models), " (n=", n_obs, ")")
+results_df <- rbind(c("Variable", rep(model_labels, each = 2)), 
+                    c(NA, rep(c("OR (95% CI)", "P-value"), times = nmodel)),
+                    results_df)
+
+
+typology_header = data.frame(
+  col_keys = colnames(results_df),
+  what = rep("Treated Exacerbations",2*nmodel + 1),
+  stringsAsFactors = FALSE )
+
+# Create flextable
+ft <- flextable(results_df) %>%
+  set_header_df(mapping = typology_header, key = "col_keys") %>%
+  merge_h(part = "header") %>%
+  merge_h(i = c(1)) %>%
+  bold(i = c(1), part = "body") %>%
+  bold(part = "header") %>%
+  bg(bg="#EEEEEE", part = "header") %>%
+  theme_box() %>%
+  align(align = "center",part = "all")
+
+for (i in 1:nmodel) {
+  p_col <- paste0("P_value_M", i)
+  or_col <- paste0("OR_CI_M", i)
+  
+  sig_idx <- which(as.numeric(gsub("<", "", results_df[[p_col]])) <= 0.05)
+  
+  ft <- ft %>%
+    bold(i = sig_idx, j = or_col, part = "body") %>%
+    bold(i = sig_idx, j = p_col, part = "body")
+}
+
+
+ft <- ft %>% font(fontname = "Times New Roman",part = "all") %>% 
+  fontsize(size = 6, part = "all") %>% 
+  autofit()
+
+ft
+```
+
+Models 1-3: Unadjusted
+
+Model 4: exacerbation ~ PSS (binary) + age + sex + prior exacerbation history + Number of follow up days 
+
+Model 5: exacerbation ~ PSS (binary) + age + sex + prior exacerbation history + Number of follow up days + income (Sensitivity Analysis)
+
+\newpage 
+
+**Sensitivity Analysis: Association between perceived stress (binary) and total exacerbations in the following 12 months in Tobacco Exposed with COPD (Negative Binomial Regression)**
+```{r SA: (NB total) Association of Stress with total exacerbations, eval=TRUE, warning=FALSE, message=FALSE, echo=FALSE}
+# Define model formulas (as actual formula objects, not strings)
+formulas <- list(
+  unadjusted_model1 = as.formula(PEX_HCUDRUG_1_YEAR_AFT ~ PSS_group + offset(log(NUM_DAYS_AFTER))),
+  unadjusted_model2 = as.formula(PEX_HCUDRUG_1_YEAR_AFT ~ AGESSP + offset(log(NUM_DAYS_AFTER))),
+  unadjusted_model3 = as.formula(PEX_HCUDRUG_1_YEAR_AFT ~ GENDER + offset(log(NUM_DAYS_AFTER))),
+  # adjusted_model = as.formula(PEX_HCUDRUG_1_YEAR_AFT ~ PSS + AGESSP + GENDER+ offset(log(NUM_DAYS_AFTER))),
+  adjusted_model2 = as.formula(PEX_HCUDRUG_1_YEAR_AFT ~ PSS_group + AGESSP + GENDER + prior_exac_category + offset(log(NUM_DAYS_AFTER))),
+  adjusted_model3 = as.formula(PEX_HCUDRUG_1_YEAR_AFT ~ PSS_group + AGESSP + GENDER + prior_exac_category + DEM4 + offset(log(NUM_DAYS_AFTER)))
+)
+
+# Fit models
+COPD_HCUDRUG_NB_models <- lapply(formulas, function(f) glm.nb(f, data = COPD_data))
+
+nmodel <- length(COPD_HCUDRUG_NB_models)
+
+# Get number of observations for each model
+n_obs <- sapply(COPD_HCUDRUG_NB_models, function(m) nrow(model.frame(m)))
+
+# Extract and merge results
+count_results <- lapply(COPD_HCUDRUG_NB_models, get_model_results)
+AIC_vals <- round(sapply(COPD_HCUDRUG_NB_models, AIC), 1)
+
+# Merge by Variable
+results_df <- reduce(seq_along(count_results), function(df, i) {
+  suffix <- paste0("_M", i)
+  count_results[[i]] <- rename_with(count_results[[i]], ~ paste0(., suffix), -Variable)
+  if (i == 1) count_results[[i]] else full_join(df, count_results[[i]], by = "Variable")
+}, .init = count_results[[1]])
+
+results_df$Variable <- c("Perceived Stress \n (Binary)", "Age", "Sex", "Prior frequent exacerbation history", "Income")
+
+# Convert to data.frame for flextable
+results_df <- as.data.frame(results_df)
+# ---- Add AIC row ----
+AIC_row <- c(
+  "AIC",
+  as.vector(rbind(AIC_vals, rep("", nmodel)))
+)
+
+results_df <- rbind(results_df, AIC_row)
+
+model_labels <- paste0("Model ", seq_along(COPD_HCUDRUG_NB_models), " (n=", n_obs, ")")
+results_df <- rbind(c("Variable", rep(model_labels, each = 2)), 
+                    c(NA, rep(c("IRR (95% CI)", "P-value"), times = nmodel)),
+                    results_df)
+
+typology_header = data.frame(
+  col_keys = colnames(results_df),
+  what = rep("Total Exacerbations",2*nmodel + 1),
+  stringsAsFactors = FALSE )
+
+# Create flextable
+ft <- flextable(results_df) %>%
+  set_header_df(mapping = typology_header, key = "col_keys") %>%
+  merge_h(part = "header") %>%
+  merge_h(i = c(1)) %>%
+  bold(i = c(1), part = "body") %>%
+  bold(part = "header") %>%
+  bg(bg="#EEEEEE", part = "header") %>%
+  theme_box() %>%
+  align(align = "center",part = "all")
+
+for (i in 1:nmodel) {
+  p_col <- paste0("P_value_M", i)
+  or_col <- paste0("OR_CI_M", i)
+  
+  sig_idx <- which(as.numeric(gsub("<", "", results_df[[p_col]])) <= 0.05)
+  
+  ft <- ft %>%
+    bold(i = sig_idx, j = or_col, part = "body") %>%
+    bold(i = sig_idx, j = p_col, part = "body")
+}
+
+
+ft <- ft %>% font(fontname = "Times New Roman",part = "all") %>% 
+  fontsize(size = 6, part = "all") %>% 
+  autofit()
+
+ft
+```
+
+Offset: Number of follow-up days
+
+Models 1-3: Unadjusted
+
+Model 4: exacerbation ~ PSS (binary) + age + sex + prior exacerbation history 
+
+Model 5: exacerbation ~ PSS (binary) + age + sex + prior exacerbation history + income (Sensitivity Analysis)
