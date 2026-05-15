@@ -1463,7 +1463,7 @@ results_df <- rbind(c("Variable", rep(model_labels, each = 2)),
 
 typology_header = data.frame(
   col_keys = colnames(results_df),
-  what = rep("Treated Exacerbations",2*nmodel + 1),
+  what = rep("Severe Exacerbations",2*nmodel + 1),
   stringsAsFactors = FALSE )
 
 # Create flextable
@@ -1621,7 +1621,7 @@ results_df <- rbind(c("Variable", rep(model_labels, each = 2)),
 
 typology_header = data.frame(
   col_keys = colnames(results_df),
-  what = rep("Total Exacerbations",2*nmodel + 1),
+  what = rep("Severe Exacerbations",2*nmodel + 1),
   stringsAsFactors = FALSE )
 
 # Create flextable
@@ -1676,30 +1676,30 @@ To account for excess zeros in the count outcome variable, we fitted a Zero-Infl
 
 # Sensitivity Analysis (Binary PSS)
 
-**Sensitivity Analysis: Association of Stress with Symptoms in in Tobacco Exposed with and without COPD groups (Controlling for Income <50,000 vs >= 50,000)**
+**Sensitivity Analysis: Association of Stress with Symptoms in in Tobacco Exposed with and without COPD groups (Controlling for Income)**
 ```{r SA: Association of Stress with Symptoms, eval=TRUE, include=TRUE, warning=FALSE, message=FALSE, echo=FALSE}
 nmodel <- 4
 npats <- numeric(nmodel)
 
 # Model 1: CAT continuous
-model1 <- lm(COPDSCORE_SSP ~ PSS + AGESSP + GENDER + prior_exac_category, data = COPD_data)
+model1 <- lm(COPDSCORE_SSP ~ PSS + AGESSP + GENDER + prior_exac_category + DEM4, data = COPD_data)
 sum1 <- summary(model1)
 npats[1] <- nobs(model1)
 
 # Model 2: CAT >=10 logistic
-model2 <- glm(ifelse(COPDSCORE_SSP >= 10, 1, 0) ~ PSS_group + AGESSP + GENDER + prior_exac_category,
+model2 <- glm(ifelse(COPDSCORE_SSP >= 10, 1, 0) ~ PSS + AGESSP + GENDER + prior_exac_category + DEM4,
               data = COPD_data, family = binomial)
 
 sum2 <- summary(model2)
 npats[2] <- nobs(model2)
 
 # Model 3: SGRQ continuous
-model3 <- lm(SGR_TOTALSCORE_V5_A ~ PSS_group + AGESSP + GENDER + prior_exac_category, data = COPD_data)
+model3 <- lm(SGR_TOTALSCORE_V5_A ~ PSS + AGESSP + GENDER + prior_exac_category + DEM4, data = COPD_data)
 sum3 <- summary(model3)
 npats[3] <- nobs(model3)
 
 # Model 4: MMRC >=2 logistic
-model4 <- glm(ifelse(MRC1_V5 >= 2, 1, 0) ~ PSS_group + AGESSP + GENDER + prior_exac_category,
+model4 <- glm(ifelse(MRC1_V5 >= 2, 1, 0) ~ PSS + AGESSP + GENDER + prior_exac_category + DEM4,
               data = COPD_data, family = binomial)
 
 sum4 <- summary(model4)
@@ -1707,26 +1707,26 @@ npats[4] <- nobs(model4)
 
 
 # Continuous models
-beta1  <- sum1$coefficients["PSS_group","Estimate"]
-p1     <- sum1$coefficients["PSS_group","Pr(>|t|)"]
-CI1    <- confint(model1)["PSS_group",]
+beta1  <- sum1$coefficients["PSS","Estimate"]
+p1     <- sum1$coefficients["PSS","Pr(>|t|)"]
+CI1    <- confint(model1)["PSS",]
 
-beta3  <- sum3$coefficients["PSS_group","Estimate"]
-p3     <- sum3$coefficients["PSS_group","Pr(>|t|)"]
-CI3    <- confint(model3)["PSS_group",]
+beta3  <- sum3$coefficients["PSS","Estimate"]
+p3     <- sum3$coefficients["PSS","Pr(>|t|)"]
+CI3    <- confint(model3)["PSS",]
 
 # Logistic CAT>=10
-OR2    <- exp(sum2$coefficients["PSS_group","Estimate"])
-CI2    <- exp(confint(model2)["PSS_group",])
-p2     <- sum2$coefficients["PSS_group","Pr(>|z|)"]
+OR2    <- exp(sum2$coefficients["PSS","Estimate"])
+CI2    <- exp(confint(model2)["PSS",])
+p2     <- sum2$coefficients["PSS","Pr(>|z|)"]
 
 # Logistic MMRC
-OR4    <- exp(sum4$coefficients["PSS_group","Estimate"])
-CI4    <- exp(confint(model4)["PSS_group",])
-p4     <- sum4$coefficients["PSS_group","Pr(>|z|)"]
+OR4    <- exp(sum4$coefficients["PSS","Estimate"])
+CI4    <- exp(confint(model4)["PSS",])
+p4     <- sum4$coefficients["PSS","Pr(>|z|)"]
 
 results_df <- data.frame(
-  Variable = "Perceived Stress (Binary)",
+  Variable = "Perceived Stress (continuous)",
   
   Beta1 = sprintf("%.2f (%.2f, %.2f)", beta1, CI1[1], CI1[2]),
   P1 = ifelse(p1 < 0.005, "<0.001", sprintf("%.2f", p1)),
@@ -1761,24 +1761,24 @@ results_df <- rbind(
 ######## smoker
 
 # Model 1: CAT continuous
-model1 <- lm(COPDSCORE_SSP ~ PSS_group + AGESSP + GENDER + prior_exac_category, data = Smokers_data)
+model1 <- lm(COPDSCORE_SSP ~ PSS + AGESSP + GENDER + prior_exac_category + DEM4, data = Smokers_data)
 sum1 <- summary(model1)
 npats[1] <- nobs(model1)
 
 # Model 2: CAT >=10 logistic
-model2 <- glm(ifelse(COPDSCORE_SSP >= 10, 1, 0) ~ PSS_group + AGESSP + GENDER + prior_exac_category,
+model2 <- glm(ifelse(COPDSCORE_SSP >= 10, 1, 0) ~ PSS + AGESSP + GENDER + prior_exac_category + DEM4,
               data = Smokers_data, family = binomial)
 
 sum2 <- summary(model2)
 npats[2] <- nobs(model2)
 
 # Model 3: SGRQ continuous
-model3 <- lm(SGR_TOTALSCORE_V5_A ~ PSS_group + AGESSP + GENDER + prior_exac_category, data = Smokers_data)
+model3 <- lm(SGR_TOTALSCORE_V5_A ~ PSS + AGESSP + GENDER + prior_exac_category + DEM4, data = Smokers_data)
 sum3 <- summary(model3)
 npats[3] <- nobs(model3)
 
 # Model 4: MMRC >=2 logistic
-model4 <- glm(ifelse(MRC1_V5 >= 2, 1, 0) ~ PSS_group + AGESSP + GENDER + prior_exac_category,
+model4 <- glm(ifelse(MRC1_V5 >= 2, 1, 0) ~ PSS + AGESSP + GENDER + prior_exac_category + DEM4,
               data = Smokers_data, family = binomial)
 
 sum4 <- summary(model4)
@@ -1786,23 +1786,23 @@ npats[4] <- nobs(model4)
 
 
 # Continuous models
-beta1  <- sum1$coefficients["PSS_group","Estimate"]
-p1     <- sum1$coefficients["PSS_group","Pr(>|t|)"]
-CI1    <- confint(model1)["PSS_group",]
+beta1  <- sum1$coefficients["PSS","Estimate"]
+p1     <- sum1$coefficients["PSS","Pr(>|t|)"]
+CI1    <- confint(model1)["PSS",]
 
-beta3  <- sum3$coefficients["PSS_group","Estimate"]
-p3     <- sum3$coefficients["PSS_group","Pr(>|t|)"]
-CI3    <- confint(model3)["PSS_group",]
+beta3  <- sum3$coefficients["PSS","Estimate"]
+p3     <- sum3$coefficients["PSS","Pr(>|t|)"]
+CI3    <- confint(model3)["PSS",]
 
 # Logistic CAT>=10
-OR2    <- exp(sum2$coefficients["PSS_group","Estimate"])
-CI2    <- exp(confint(model2)["PSS_group",])
-p2     <- sum2$coefficients["PSS_group","Pr(>|z|)"]
+OR2    <- exp(sum2$coefficients["PSS","Estimate"])
+CI2    <- exp(confint(model2)["PSS",])
+p2     <- sum2$coefficients["PSS","Pr(>|z|)"]
 
 # Logistic MMRC
-OR4    <- exp(sum4$coefficients["PSS_group","Estimate"])
-CI4    <- exp(confint(model4)["PSS_group",])
-p4     <- sum4$coefficients["PSS_group","Pr(>|z|)"]
+OR4    <- exp(sum4$coefficients["PSS","Estimate"])
+CI4    <- exp(confint(model4)["PSS",])
+p4     <- sum4$coefficients["PSS","Pr(>|z|)"]
 
 
 results_df <- rbind(results_df,
