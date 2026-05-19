@@ -701,7 +701,7 @@ Models adjusted for age, sex, and prior exacerbation history.
 
 
 \newpage
-**Table 3. Mediation Analysis Results of Perceived Stress Predicting Symptoms and Exacerbations Through Smoking Pack-Years in Tobacco Exposed with COPD**
+**Table 3. Mediation Analysis Results of Perceived Stress Predicting Symptoms and Exacerbations Through Current Smoking Status in Tobacco Exposed with COPD**
 ```{r Mediation Analysis COPD with Smoking, include=TRUE, warning=FALSE, message=FALSE, echo=FALSE}
 stand_data <- data %>%
   mutate(across(c(COPDSCORE_SSP, SGR_TOTALSCORE_V5_A, Smoking_Pack_Years_V5, BOTH_PCT_BELOW_EQUAL_856, PSS, AGESSP, GENDER), scale))
@@ -776,9 +776,9 @@ run_sem_extract <- function(outcome_var, outcome_label, data, mediator_var, medi
 
 # ── run for all outcomes & bind ────────────────────────────────────────────
 tbl_all <- bind_rows(
-  run_sem_extract("Y_HCUDRUG", "Total exacerbations", COPD_stand_data, "Smoking_Pack_Years_V5", "Smoking"),
-  run_sem_extract("COPDSCORE_SSP", "CAT score", COPD_stand_data, "Smoking_Pack_Years_V5", "Smoking"),
-  run_sem_extract("SGR_TOTALSCORE_V5_A", "SGRQ score", COPD_stand_data, "Smoking_Pack_Years_V5", "Smoking")
+  run_sem_extract("Y_HCUDRUG", "Total exacerbations", COPD_stand_data, "CURRENT_SMOKER_V5", "Smoking"),
+  run_sem_extract("COPDSCORE_SSP", "CAT score", COPD_stand_data, "CURRENT_SMOKER_V5", "Smoking"),
+  run_sem_extract("SGR_TOTALSCORE_V5_A", "SGRQ score", COPD_stand_data, "CURRENT_SMOKER_V5", "Smoking")
 )
 
 # ── header spec (unchanged) ────────────────────────────────────────────────
@@ -1866,10 +1866,10 @@ ft
 ```
 
 \newpage
-**Sensitivity Analysis: Mediation Analysis Results of Perceived Stress (Binary) Predicting Symptoms and Exacerbations Through Air Trapping in Tobacco Exposed with COPD**
-```{r SA: Mediation Analysis COPD, eval=TRUE, include=TRUE, warning=FALSE, message=FALSE, echo=FALSE}
+**Sensitivity Analysis: Mediation Analysis Results of Perceived Stress (Binary) Predicting Symptoms and Exacerbations Through Current Smoking Status in Tobacco Exposed with COPD**
+```{r SA:Mediation Analysis COPD with Smoking, include=TRUE, warning=FALSE, message=FALSE, echo=FALSE}
 stand_data <- data %>%
-  mutate(across(c(COPDSCORE_SSP, SGR_TOTALSCORE_V5_A, BOTH_PCT_BELOW_EQUAL_856, PSS_group, AGESSP, GENDER), scale))
+  mutate(across(c(COPDSCORE_SSP, SGR_TOTALSCORE_V5_A, Smoking_Pack_Years_V5, BOTH_PCT_BELOW_EQUAL_856, PSS, AGESSP, GENDER), scale))
 
 stand_data <- stand_data %>% mutate(
   Y_TOT = ifelse(!is.na(PEX_TOT_1_YEAR_AFT) & PEX_TOT_1_YEAR_AFT >= 1, 1, ifelse(PEX_TOT_1_YEAR_AFT == 0, 0, NA)),
@@ -1885,35 +1885,29 @@ fmt_p <- function(p) ifelse(is.na(p), "",
                             ifelse(p < .005, "< 0.001",
                                    sprintf("%.2f", p)))
 
-# ── helper that runs SEM and returns two rows ──────────────────────────────
-run_sem_extract <- function(outcome_var, outcome_label, data){
+# ── helper that runs SEM and returns one row for a single mediator ─────────
+run_sem_extract <- function(outcome_var, outcome_label, data, mediator_var, mediator_label){
   model_txt <- glue('
-      CURRENT_SMOKER_V5 ~ a1*PSS_group + c1*AGESSP + c2*GENDER +c3*prior_exac_category
-      BOTH_PCT_BELOW_EQUAL_856 ~ a2*PSS_group + c4*AGESSP + c5*GENDER + c6*prior_exac_category
-      {outcome_var} ~ cprime*PSS_group + b1*Smoking_Pack_Years_V5 + b2*BOTH_PCT_BELOW_EQUAL_856
-                      + d1*AGESSP + d2*GENDER + d3*prior_exac_category
+      {mediator_var} ~ a1*PSS_group + c1*AGESSP + c2*GENDER + c3*prior_exac_category
+      {outcome_var} ~ cprime*PSS_group + b1*{mediator_var} + d1*AGESSP + d2*GENDER + d3*prior_exac_category
 
       ind1 := a1 * b1
-      ind2 := a2 * b2
       ade  := cprime
-      total := cprime + ind1 + ind2
+      total := cprime + ind1
   ')
   fit <- sem(model_txt,
              data     = data,
              ordered  = if(!outcome_var %in% c("COPDSCORE_SSP","SGR_TOTALSCORE_V5_A"))
-               c("CURRENT_SMOKER_V5", outcome_var) else NULL,
+               outcome_var else NULL,
              estimator = if(!outcome_var %in% c("COPDSCORE_SSP","SGR_TOTALSCORE_V5_A"))
                "WLSMV" else "ML")
   
   pe <- parameterEstimates(fit)
   
-  med_names <- c(ind1 = "Smoking"      ,
-                 ind2 = "Air Trapping")
-  
   indirect <- pe |>
-    filter(label %in% names(med_names)) |>
+    filter(label == "ind1") |>
     mutate(
-      Mediator = med_names[label],
+      Mediator = mediator_label,
       LCI = est - 1.96*se,
       UCI = est + 1.96*se
     ) |>
@@ -1947,11 +1941,9 @@ run_sem_extract <- function(outcome_var, outcome_label, data){
 
 # ── run for all outcomes & bind ────────────────────────────────────────────
 tbl_all <- bind_rows(
-  # run_sem_extract("Y_TOT",      "Total exacerbations",   COPD_stand_data),
-  run_sem_extract("Y_HCUDRUG",  "Total exacerbations", COPD_stand_data),
-  # run_sem_extract("Y_SEVERE",   "Severe exacerbations",  COPD_stand_data),
-  run_sem_extract("COPDSCORE_SSP",        "CAT score",   COPD_stand_data),
-  run_sem_extract("SGR_TOTALSCORE_V5_A",  "SGRQ score",  COPD_stand_data)
+  run_sem_extract("Y_HCUDRUG", "Total exacerbations", COPD_stand_data, "CURRENT_SMOKER_V5", "Smoking"),
+  run_sem_extract("COPDSCORE_SSP", "CAT score", COPD_stand_data, "CURRENT_SMOKER_V5", "Smoking"),
+  run_sem_extract("SGR_TOTALSCORE_V5_A", "SGRQ score", COPD_stand_data, "CURRENT_SMOKER_V5", "Smoking")
 )
 
 # ── header spec (unchanged) ────────────────────────────────────────────────
@@ -1993,23 +1985,15 @@ ft |>
   autofit() |>
   theme_box()
 ```
+Models adjusted for age, sex, and prior exacerbation history.
 
-**Sensitivity Analysis: Mediation Analysis Results of Perceived Stress (Binary) Predicting Symptoms and Exacerbations Through Air Trapping in Individuals with a Tobacco Exposed without COPD **
-```{r SA: Mediation Analysis Smoking, eval=TRUE, include=TRUE, warning=FALSE, message=FALSE, echo=FALSE}
-Smoke_stand_data <- subset(stand_data, Group == "Low Stress TEPS" | Group == "High Stress TEPS")
-
-# ── helper: pretty p‑value text ────────────────────────────────────────────
-fmt_p <- function(p) ifelse(is.na(p), "",
-                            ifelse(p < .005, "< 0.001",
-                                   sprintf("%.2f", p)))
-
+**Sensitivity Analysis: Mediation Analysis Results of Perceived Stress (Binary) Predicting Symptoms and Exacerbations Through Air Trapping in Tobacco Exposed with COPD**
+```{r SA:Mediation Analysis Smoking, include=TRUE, warning=FALSE, message=FALSE, echo=FALSE}
 # ── run for all outcomes & bind ────────────────────────────────────────────
 tbl_all <- bind_rows(
-  # run_sem_extract("Y_TOT",      "Total exacerbations",   Smoke_stand_data),
-  run_sem_extract("Y_HCUDRUG",  "Total exacerbations", Smoke_stand_data),
-  # run_sem_extract("Y_SEVERE",   "Severe exacerbations",  Smoke_stand_data),
-  run_sem_extract("COPDSCORE_SSP",        "CAT score",   Smoke_stand_data),
-  run_sem_extract("SGR_TOTALSCORE_V5_A",  "SGRQ score",  Smoke_stand_data)
+  run_sem_extract("Y_HCUDRUG", "Total exacerbations", COPD_stand_data, "BOTH_PCT_BELOW_EQUAL_856", "Air Trapping"),
+  run_sem_extract("COPDSCORE_SSP", "CAT score", COPD_stand_data, "BOTH_PCT_BELOW_EQUAL_856", "Air Trapping"),
+  run_sem_extract("SGR_TOTALSCORE_V5_A", "SGRQ score", COPD_stand_data, "BOTH_PCT_BELOW_EQUAL_856", "Air Trapping")
 )
 
 # ── header spec (unchanged) ────────────────────────────────────────────────
@@ -2051,6 +2035,7 @@ ft |>
   autofit() |>
   theme_box()
 ```
+Models adjusted for age, sex, and prior exacerbation history.
 
 **Sensitivity Analysis: Association between perceived stress (binary) and total exacerbations in the following 12 months in Tobacco Exposed with COPD (Logistic Regression)**
 ```{r SA: (logistic total) Association of Stress with total exacerbations, eval=TRUE, include=TRUE, warning=FALSE, message=FALSE, echo=FALSE}
