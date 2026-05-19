@@ -386,8 +386,8 @@ formulas <- list(
   unadjusted_model2 = as.formula(PEX_SEVERE_1_YEAR_AFT ~ AGESSP + offset(log(NUM_DAYS_AFTER))),
   unadjusted_model3 = as.formula(PEX_SEVERE_1_YEAR_AFT ~ GENDER + offset(log(NUM_DAYS_AFTER))),
   # adjusted_model = as.formula(PEX_SEVERE_1_YEAR_AFT ~ PSS + AGESSP + GENDER + offset(log(NUM_DAYS_AFTER))),
-  adjusted_model2 = as.formula(PEX_HCUDRUG_1_YEAR_AFT ~ PSS + AGESSP + GENDER + prior_exac_category + offset(log(NUM_DAYS_AFTER))),
-  adjusted_model3 = as.formula(PEX_HCUDRUG_1_YEAR_AFT ~ PSS + AGESSP + GENDER + prior_exac_category + DEM4 + offset(log(NUM_DAYS_AFTER)))
+  adjusted_model2 = as.formula(PEX_SEVERE_1_YEAR_AFT ~ PSS + AGESSP + GENDER + prior_exac_category + offset(log(NUM_DAYS_AFTER))),
+  adjusted_model3 = as.formula(PEX_SEVERE_1_YEAR_AFT ~ PSS + AGESSP + GENDER + prior_exac_category + DEM4 + offset(log(NUM_DAYS_AFTER)))
 )
 
 # Fit models
