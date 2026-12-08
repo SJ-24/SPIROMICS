@@ -1,0 +1,278 @@
+---
+title: "Association of Perceived Stress with Respiratory Outcomes"
+output:
+  word_document:
+    reference_docx: reference_narrow.docx
+  html_document:
+    df_print: paged
+  pdf_document: default
+---
+
+This analysis examines the association between perceived stress and three respiratory outcomes: SGRQ score, CAT score, and an mMRC score of two or higher. For each outcome, it presents a direct-model table and a residualized-stress table.
+
+The direct models include single-predictor analyses and adjusted models that account for age, sex, and prior frequent exacerbation history, with additional models including continuous depression, continuous anxiety, or income. The residualized models use perceived stress scores adjusted for depression and anxiety, depression alone, or anxiety alone, while accounting for age, sex, and prior exacerbation history. SGRQ and CAT are analyzed with linear regression, while the mMRC outcome is analyzed with logistic regression.
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = FALSE, warning = FALSE, message = FALSE)
+library(dplyr)
+library(purrr)
+library(tibble)
+library(flextable)
+
+data <- read.csv("../SSPbuild.csv")
+
+data$Group <- recode(data$Group,
+  "COPD Low Stress" = "Low Stress COPD",
+  "COPD High Stress" = "High Stress COPD",
+  "Smokers without COPD High Stress" = "High Stress TEPS",
+  "Smokers without COPD Low Stress" = "Low Stress TEPS"
+)
+data$DEM4[data$DEM4 == 6] <- NA
+data$prior_exac_category <- ifelse(
+  data$PEX_HCUDRUG_1_YEAR_BEF >= 2 | data$PEX_SEVERE_1_YEAR_BEF >= 1, 1, 0
+)
+
+# Same four tobacco-exposed groups used in the reference analyses.
+analysis_data <- subset(data, Group %in% c(
+  "Low Stress COPD", "High Stress COPD", "High Stress TEPS", "Low Stress TEPS"
+))
+
+outcomes <- list(
+  list(var = "SGR_TOTALSCORE_V5_A", label = "SGRQ score", type = "continuous"),
+  list(var = "COPDSCORE_SSP", label = "CAT score", type = "continuous"),
+  list(var = "MRC1_V5", label = "mMRC ≥ 2", type = "binary")
+)
+
+fit_outcome <- function(outcome, predictors, dat) {
+  d <- dat
+  if (outcome$type == "binary") {
+    d$.outcome <- ifelse(is.na(d[[outcome$var]]), NA_integer_,
+                         as.integer(d[[outcome$var]] >= 2))
+  } else {
+    d$.outcome <- d[[outcome$var]]
+  }
+  formula <- reformulate(predictors, response = ".outcome")
+  if (outcome$type == "binary") glm(formula, data = d, family = binomial)
+  else lm(formula, data = d)
+}
+
+format_table <- function(models, outcome, heading) {
+  est_name <- if (outcome$type == "binary") "OR (95% CI)" else "Beta (95% CI)"
+  model_names <- names(models)
+  rows <- lapply(model_names, function(nm) {
+    model <- models[[nm]]
+    term <- grep("^(PSS|PSS_resid_M)", names(coef(model)), value = TRUE)[1]
+    sm <- coef(summary(model))
+    estimate <- sm[term, "Estimate"]
+    p_col <- if (outcome$type == "binary") "Pr(>|z|)" else "Pr(>|t|)"
+    p <- sm[term, p_col]
+    ci <- suppressMessages(confint(model, parm = term))
+    if (outcome$type == "binary") {
+      estimate <- exp(estimate)
+      ci <- exp(ci)
+    }
+    data.frame(
+      Model = nm,
+      N = nobs(model),
+      Estimate = sprintf("%.2f (%.2f, %.2f)", estimate, ci[1], ci[2]),
+      `P-value` = ifelse(p < 0.001, "<0.001", sprintf("%.3f", p)),
+      check.names = FALSE
+    )
+  }) %>% bind_rows()
+
+  flextable(rows) %>%
+    set_caption(paste(heading, "—", outcome$label)) %>%
+    set_header_labels(Model = "Model", N = "N", Estimate = est_name,
+                      `P-value` = "P-value") %>%
+    bold(part = "header") %>%
+    bg(bg = "#EEEEEE", part = "header") %>%
+    theme_box() %>%
+    align(align = "center", part = "all") %>%
+    font(fontname = "Times New Roman", part = "all") %>%
+    fontsize(size = 9, part = "all") %>%
+    autofit()
+}
+```
+
+```{r table-functions, include=FALSE}
+direct_formulas <- list(
+  `Model 1` = c("PSS"),
+  `Model 2` = c("AGESSP"),
+  `Model 3` = c("GENDER"),
+  `Model 4` = c("PSS", "AGESSP", "GENDER", "prior_exac_category"),
+  `Model 5` = c("PSS", "AGESSP", "GENDER", "prior_exac_category", "HDS_DEPRESSIONSCORE_V5"),
+  `Model 6` = c("PSS", "AGESSP", "GENDER", "prior_exac_category", "HDS_ANXIETYSCORE_V5"),
+  `Model 7` = c("PSS", "AGESSP", "GENDER", "prior_exac_category", "DEM4")
+)
+direct_variables <- c(
+  "PSS" = "Perceived Stress (Continuous)",
+  "AGESSP" = "Age",
+  "GENDER" = "Sex",
+  "prior_exac_category" = "Prior frequent exacerbation history",
+  "HDS_DEPRESSIONSCORE_V5" = "Depression (Continuous)",
+  "HDS_ANXIETYSCORE_V5" = "Anxiety (Continuous)",
+  "DEM4" = "Income"
+)
+
+fit_one <- function(outcome, predictors, dat) {
+  d <- dat
+  if (outcome$type == "binary") {
+    d$.outcome <- ifelse(is.na(d[[outcome$var]]), NA_integer_,
+                         as.integer(d[[outcome$var]] >= 2))
+    response <- ".outcome"
+  } else {
+    response <- outcome$var
+  }
+  formula <- reformulate(predictors, response = response)
+  if (outcome$type == "binary") glm(formula, data = d, family = binomial)
+  else lm(formula, data = d)
+}
+
+fit_direct_models <- function(outcome) {
+  map(direct_formulas, ~ fit_one(outcome, .x, analysis_data))
+}
+
+fit_residual_models <- function(outcome) {
+  required <- c(outcome$var, "PSS", "HDS_DEPRESSIONSCORE_V5",
+                "HDS_ANXIETYSCORE_V5", "AGESSP", "GENDER", "prior_exac_category")
+  d <- analysis_data[complete.cases(analysis_data[, required]), ]
+  d$PSS_resid_M1 <- residuals(lm(
+    PSS ~ HDS_DEPRESSIONSCORE_V5 + HDS_ANXIETYSCORE_V5, data = d))
+  d$PSS_resid_M2 <- residuals(lm(PSS ~ HDS_DEPRESSIONSCORE_V5, data = d))
+  d$PSS_resid_M3 <- residuals(lm(PSS ~ HDS_ANXIETYSCORE_V5, data = d))
+  if (outcome$type == "binary") d$.outcome <- as.integer(d[[outcome$var]] >= 2)
+  response <- if (outcome$type == "binary") ".outcome" else outcome$var
+  pss_terms <- c("PSS_resid_M1", "PSS_resid_M2", "PSS_resid_M3")
+  models <- map(pss_terms, function(term) {
+    formula <- reformulate(c(term, "AGESSP", "GENDER", "prior_exac_category"), response)
+    if (outcome$type == "binary") glm(formula, data = d, family = binomial)
+    else lm(formula, data = d)
+  })
+  names(models) <- c("Model 1: Depression + Anxiety", "Model 2: Depression", "Model 3: Anxiety")
+  models
+}
+
+fit_stats <- function(model) {
+  model_data <- model.frame(model)
+  null_formula <- reformulate("1", response = as.character(formula(model)[[2]]))
+  null_model <- if (inherits(model, "glm")) {
+    glm(null_formula, data = model_data, family = family(model))
+  } else {
+    lm(null_formula, data = model_data)
+  }
+  c(
+    McFadden = 1 - as.numeric(logLik(model)) / as.numeric(logLik(null_model)),
+    Deviance = 1 - deviance(model) / deviance(null_model)
+  )
+}
+
+make_model_table <- function(models, outcome, residual = FALSE) {
+  nmodel <- length(models)
+  var_names <- if (residual) {
+    c("PSS_resid_M1", "AGESSP", "GENDER", "prior_exac_category")
+  } else names(direct_variables)
+  row_labels <- if (residual) {
+    c("Perceived Stress (Residualized)", "Age", "Sex", "Prior frequent exacerbation history")
+  } else unname(direct_variables)
+  effect_label <- if (outcome$type == "binary") "OR (95% CI)" else "Beta (95% CI)"
+  results <- as.data.frame(matrix(NA_character_, nrow = length(var_names) + 3,
+                                  ncol = 1 + 2 * nmodel))
+  names(results) <- c("Variable", as.vector(rbind(
+    paste0("Effect_M", seq_len(nmodel)), paste0("P_value_M", seq_len(nmodel)))))
+  results$Variable <- c(row_labels, "R² (McFadden)", "R² (Deviance)", "AIC")
+  p_numeric <- matrix(NA_real_, nrow = length(var_names), ncol = nmodel)
+
+  for (i in seq_len(nmodel)) {
+    model <- models[[i]]
+    coef_tab <- coef(summary(model))
+    p_col <- if (outcome$type == "binary") "Pr(>|z|)" else "Pr(>|t|)"
+    for (j in seq_along(var_names)) {
+      term <- var_names[j]
+      if (residual && j == 1) term <- grep("^PSS_resid_M", rownames(coef_tab), value = TRUE)[1]
+      if (term %in% rownames(coef_tab)) {
+        estimate <- coef_tab[term, "Estimate"]
+        ci <- suppressMessages(confint(model, parm = term))
+        if (outcome$type == "binary") {
+          estimate <- exp(estimate)
+          ci <- exp(ci)
+        }
+        results[j, 1 + 2 * i - 1] <- sprintf("%.2f\n(%.2f, %.2f)", estimate, ci[1], ci[2])
+        p <- coef_tab[term, p_col]
+        results[j, 1 + 2 * i] <- ifelse(p < 0.001, "<0.001", sprintf("%.3f", p))
+        p_numeric[j, i] <- p
+      }
+    }
+    stats <- fit_stats(model)
+    results[length(var_names) + 1, 1 + 2 * i - 1] <- sprintf("%.3f", stats["McFadden"])
+    results[length(var_names) + 2, 1 + 2 * i - 1] <- sprintf("%.3f", stats["Deviance"])
+    results[length(var_names) + 3, 1 + 2 * i - 1] <- sprintf("%.1f", AIC(model))
+  }
+
+  # Include model sample sizes in the grouped column headers, as in the test tables.
+  model_titles <- paste0(names(models), " (n=", vapply(models, nobs, numeric(1)), ")")
+  header_labels <- list(Variable = "Variable")
+  for (i in seq_len(nmodel)) {
+    header_labels[[paste0("Effect_M", i)]] <- effect_label
+    header_labels[[paste0("P_value_M", i)]] <- "P-value"
+  }
+  ft <- flextable(results)
+  ft <- do.call(set_header_labels, c(list(ft), header_labels))
+  ft <- ft %>%
+    add_header_row(
+      values = c("Variable", model_titles),
+      colwidths = c(1, rep(2, nmodel))
+    ) %>%
+    add_header_row(
+      values = if (residual) paste(outcome$label, "(Residual Analysis)") else outcome$label,
+      colwidths = ncol(results)
+    ) %>%
+    merge_v(j = "Variable", part = "header") %>%
+    bold(part = "header") %>%
+    bg(bg = "#EEEEEE", part = "header") %>%
+    theme_box() %>%
+    align(align = "center", part = "all") %>%
+    font(fontname = "Times New Roman", part = "all") %>%
+    fontsize(size = if (nmodel > 3) 5 else 6, part = "all") %>%
+    padding(padding = 1, part = "all") %>%
+    autofit()
+
+  for (i in seq_len(nmodel)) {
+    sig_rows <- which(!is.na(p_numeric[, i]) & p_numeric[, i] < 0.05)
+    if (length(sig_rows)) {
+      ft <- ft %>% bold(i = sig_rows, j = paste0("Effect_M", i), part = "body") %>%
+        bold(i = sig_rows, j = paste0("P_value_M", i), part = "body")
+    }
+  }
+  ft
+}
+```
+
+## SGRQ
+
+```{r sgrq-direct, include=TRUE, warning=FALSE, message=FALSE, echo=FALSE}
+make_model_table(fit_direct_models(outcomes[[1]]), outcomes[[1]])
+```
+
+```{r sgrq-residual, include=TRUE, warning=FALSE, message=FALSE, echo=FALSE}
+make_model_table(fit_residual_models(outcomes[[1]]), outcomes[[1]], residual = TRUE)
+```
+
+## CAT
+
+```{r cat-direct, include=TRUE, warning=FALSE, message=FALSE, echo=FALSE}
+make_model_table(fit_direct_models(outcomes[[2]]), outcomes[[2]])
+```
+
+```{r cat-residual, include=TRUE, warning=FALSE, message=FALSE, echo=FALSE}
+make_model_table(fit_residual_models(outcomes[[2]]), outcomes[[2]], residual = TRUE)
+```
+
+## mMRC ≥ 2
+
+```{r mmrc-direct, include=TRUE, warning=FALSE, message=FALSE, echo=FALSE}
+make_model_table(fit_direct_models(outcomes[[3]]), outcomes[[3]])
+```
+
+```{r mmrc-residual, include=TRUE, warning=FALSE, message=FALSE, echo=FALSE}
+make_model_table(fit_residual_models(outcomes[[3]]), outcomes[[3]], residual = TRUE)
+```
