@@ -1,0 +1,296 @@
+---
+title: "SPIROMICS | Publication tables"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+  word_document: default
+params:
+  data_dir: ""
+  fev1_column: "FEV1PP_UT_GLI"
+  ci_method: "profile"
+---
+
+Main adjustment: age, sex and prior frequent exacerbations. Continuous PSS is the primary exposure. All estimates are associations. The original code labels healthcare/drug-treated exacerbations as Total; this report retains that definition rather than substituting PEX_TOT. All model-specific denominators are displayed. Warning-marked estimates require review before submission.
+
+```{r setup, include=FALSE}
+# 1. Rendering settings and dependencies. Hide code/messages in publication output;
+# retain model warnings in the audit ledger rather than printing them inline.
+knitr::opts_chunk$set(echo=FALSE, warning=FALSE, message=FALSE, error=FALSE)
+library(MASS)
+library(knitr)
+library(flextable)
+# Only the two implemented confidence interval methods are allowed.
+stopifnot(params$ci_method %in% c('profile','wald'))
+# Centralized data linkage; optional parameter overrides the shared default.
+# Data precedence: nonempty YAML parameter > existing SSP_DATA_DIR > loader default.
+# The shared loader reads SSPbuild.csv; no intermediate result tables are imported.
+if (nzchar(params$data_dir)) Sys.setenv(SSP_DATA_DIR = params$data_dir)
+if (!file.exists("00_data_link.R")) stop("Place 00_data_link.R beside this Rmd.")
+source("00_data_link.R", local = TRUE)
+# Load and validate the participant-level source dataset once per render.
+d <- load_ssp()
+# Each render writes a new timestamped folder of aggregate outputs.
+output_dir <- paste0('publication_',format(Sys.time(),'%Y%m%d_%H%M%S')); dir.create(output_dir,showWarnings=FALSE)
+# Verify additional columns required by this report. COPD_Dx_UT is checked
+# but cohort membership below is defined by Group, not COPD_Dx_UT.
+stopifnot(all(c('COPD_Dx_UT','HDS_ANXIETYSCORE_V5','HDS_DEPRESSIONSCORE_V5') %in% names(d)))
+# 2. Define the submitted tobacco-exposed cohort using the four archived Group labels.
+# All other labels are excluded; Pooled below is NOT the full classified cohort.
+d$Population <- ifelse(d$Group %in% c('COPD High Stress','COPD Low Stress'),'COPD',ifelse(d$Group %in% c('Smokers without COPD High Stress','Smokers without COPD Low Stress'),'TEPS',NA_character_))
+# Convert sex codes to a factor (Male reference); smoking is descriptive here.
+d$Sex <- factor(d$GENDER,levels=c(1,2),labels=c('Male','Female'))
+d$Smoking <- factor(d$CURRENT_SMOKER_V5,levels=c(0,1),labels=c('Former or noncurrent','Current'))
+# Income codes 1–5 are retained as numeric; code 6 becomes missing.
+# Income_factor is constructed but not used in the fitted models.
+d$Income <- ifelse(d$DEM4 %in% 1:5,d$DEM4,NA)
+d$Income_factor <- factor(d$Income)
+# Prior frequent exacerbations: at least 2 treated OR at least 1 severe event.
+# R logical OR can resolve TRUE despite one missing component; otherwise NA may remain.
+d$Prior <- ifelse(d$PEX_HCUDRUG_1_YEAR_BEF>=2 | d$PEX_SEVERE_1_YEAR_BEF>=1,1,0)
+# Binary sensitivity and descriptive grouping: high stress >=14, low 0–13.
+# Continuous PSS remains the primary exposure.
+d$HighPSS <- as.integer(d$PSS>=14)
+# Symptom outcomes: continuous CAT/SGRQ and binary mMRC >=2/CAT >=10.
+# Original source columns are retained; analysis aliases simplify model formulas.
+d$CAT <- d$COPDSCORE_SSP; d$SGRQ <- d$SGR_TOTALSCORE_V5_A; d$MMRC2 <- as.integer(d$MRC1_V5>=2); d$CAT10 <- as.integer(d$CAT>=10)
+# Subsequent counts: treated (called Total in original code), severe, and PEX_TOT.
+# Only treated and severe counts appear in spec and are modeled here.
+d$Treated <- d$PEX_HCUDRUG_1_YEAR_AFT; d$Severe <- d$PEX_SEVERE_1_YEAR_AFT; d$All <- d$PEX_TOT_1_YEAR_AFT
+# Occurrence indicators are derived for completeness but not fitted in this report.
+for(v in c('Treated','Severe','All')) d[[paste0(v,'Any')]] <- as.integer(d[[v]]>0)
+# Descriptive CT air trapping and Visit 5 HADS depression/anxiety scores.
+d$Air <- d$BOTH_PCT_BELOW_EQUAL_856; d$Dep <- d$HDS_DEPRESSIONSCORE_V5; d$Anx <- d$HDS_ANXIETYSCORE_V5
+# Reject nonmissing HADS scores outside the allowed integer range 0–21.
+for(v in c('Dep','Anx')) if(any(!is.na(d[[v]]) & !d[[v]] %in% 0:21)) stop('Review HADS coding: ',v)
+# 3. Keep only the submitted COPD and TEPS groups; pooled combines both.
+original <- subset(d,!is.na(Population))
+groups <- list(COPD=subset(original,Population=='COPD'),TEPS=subset(original,Population=='TEPS'),Pooled=original)
+stopifnot(!anyNA(original$HighPSS))
+# Fail fast if cohort counts differ from the archived submitted cohort (N=457).
+expected <- c(194,117,97,49)
+observed <- c(sum(groups$COPD$HighPSS==0),sum(groups$COPD$HighPSS==1),sum(groups$TEPS$HighPSS==0),sum(groups$TEPS$HighPSS==1))
+if(!identical(as.integer(observed),as.integer(expected))) stop('Submitted cohort does not match 194/117/97/49; verify source dataset.')
+# Verify PSS classification against archived group labels.
+stopifnot(all(grepl('High Stress$',original$Group)==(original$HighPSS==1)))
+# 4. Fixed main adjustment set for every outcome and population.
+# Do not change covariates in response to statistical significance.
+base <- c('AGESSP','Sex','Prior')
+# Return rows complete on exactly the requested variables.
+# This is outcome/model-specific complete-case analysis, not imputation.
+cc <- function(z,v) z[complete.cases(z[,unique(v),drop=FALSE]),,drop=FALSE]
+# Store unrounded estimates and participant membership in memory.
+# Membership IDs are used for checks, not written to output tables.
+ledger <- list(); memberships <- list()
+# 5. Common model engine. z=data; y=outcome; k=effect type; adj=covariates;
+# exposure=term of interest; pop=population label; model=analysis label.
+# Returns N, estimate, 95% CI, p-value and fit status.
+fit_one <- function(z,y,k,adj,exposure='PSS',pop,model) {
+ # Each combination has a unique audit key; duplicated fits are rejected.
+ key <- paste(pop,y,exposure,model,sep=' / ')
+ stopifnot(is.null(ledger[[key]]))
+ # Restrict to nonmissing model variables; count models also require follow-up days.
+ z <- cc(z,c(y,exposure,adj,if(k=='IRR') 'NUM_DAYS_AFTER'))
+ notes <- character()
+ # Capture failures as NE rather than aborting all tables; retain warning messages.
+ result <- tryCatch(withCallingHandlers({
+   if(nrow(z)<5 || length(unique(z[[y]]))<2) stop('Insufficient outcome variation')
+   # Construct formula; log(person-years) offset has fixed coefficient 1.
+   f <- reformulate(c(exposure,adj,if(k=='IRR') 'offset(log(NUM_DAYS_AFTER/365.25))'),y)
+   # Beta: Gaussian linear model; OR: binomial logit; IRR: negative binomial log link.
+   m <- switch(k,Beta=lm(f,z,na.action=na.fail),OR=glm(f,z,family=binomial(),na.action=na.fail),IRR=MASS::glm.nb(f,z,na.action=na.fail,control=glm.control(maxit=100)))
+   # Screen convergence, negative-binomial theta warnings and possible separation.
+   if(!is.null(m$converged) && !isTRUE(m$converged)) stop('Nonconvergence')
+   if(k=='IRR' && !is.null(m$th.warn)) warning(m$th.warn)
+   if(k=='OR' && any(fitted(m)<1e-8 | fitted(m)>1-1e-8)) warning('Possible separation')
+   # Extract exposure coefficient, standard error and nominal coefficient-test p-value.
+   b <- coef(summary(m))[exposure,]; e <- unname(b[1]); se <- unname(b[2]); p <- unname(b[4])
+   if(!all(is.finite(c(e,se,p))) || se<=0) stop('Nonestimable coefficient')
+   # Linear models use t intervals; other models use profile or normal Wald intervals.
+   # Profile intervals and coefficient-test p-values need not agree exactly.
+   q <- if(k=='Beta') qt(.975,df.residual(m)) else qnorm(.975)
+   ci <- if(params$ci_method=='profile' && k!='Beta') suppressMessages(confint(m,parm=exposure)) else e+c(-1,1)*q*se
+   # Exponentiate log-odds/log-rate coefficients and limits; keep linear beta unchanged.
+   val <- c(e,ci); if(k!='Beta') val <- exp(val)
+   if(!all(is.finite(val))) stop('Nonfinite interval')
+   data.frame(N=nobs(m),Estimate=val[1],Lower=val[2],Upper=val[3],P=p,Status='OK')
+ },warning=function(w){notes<<-c(notes,conditionMessage(w));invokeRestart('muffleWarning')}),error=function(e)data.frame(N=nrow(z),Estimate=NA_real_,Lower=NA_real_,Upper=NA_real_,P=NA_real_,Status=conditionMessage(e)))
+ # Preserve warning status even when a finite estimate is available.
+ if(length(notes)) result$Status <- paste(result$Status,paste(unique(notes),collapse='; '),sep='; ')
+ # Save full precision, model metadata and the selected participant IDs.
+ ledger[[key]] <<- cbind(Population=pop,Outcome=y,Effect=k,Exposure=exposure,Model=model,result)
+ memberships[[key]] <<- as.character(z$SUBJID)
+ result
+}
+# 6. Presentation helpers: two decimals for estimates/limits, three for p-values;
+# NE denotes nonestimable results, * denotes finite estimates with warnings.
+fmt <- function(x) if(!is.finite(x$Estimate)) 'NE' else sprintf('%.2f (%.2f, %.2f)%s',x$Estimate,x$Lower,x$Upper,ifelse(x$Status=='OK','','*'))
+pfmt <- function(p) ifelse(is.na(p),'NE',ifelse(p<.001,'<0.001',sprintf('%.3f',p)))
+cell <- function(x) paste0(x$N,'; ',fmt(x))
+# Export the same aggregate table displayed in HTML/Word; do not export raw records.
+show <- function(x,name) {
+ write.csv(x,file.path(output_dir,paste0(name,'.csv')),row.names=FALSE,na='')
+ ft <- flextable::flextable(x)
+ ft <- flextable::theme_booktabs(ft)
+ ft <- flextable::fontsize(ft,size=9,part='all')
+ ft <- flextable::autofit(ft)
+ flextable::set_table_properties(ft,layout='autofit')
+}
+# Descriptive helpers: available-case mean (SD), count (%), median (Q1, Q3).
+ms <- function(x) if(!sum(!is.na(x))) 'NE' else sprintf('%.1f (%.1f)',mean(x,na.rm=TRUE),sd(x,na.rm=TRUE))
+pr <- function(x) if(!sum(!is.na(x))) 'NE' else sprintf('%d (%.1f%%)',sum(x,na.rm=TRUE),100*mean(x,na.rm=TRUE))
+mi <- function(x) if(!sum(!is.na(x))) 'NE' else {q<-quantile(x,c(.25,.5,.75),na.rm=TRUE);sprintf('%.0f (%.0f, %.0f)',q[2],q[1],q[3])}
+# FEV1 is intentionally not guessed. Supply a verified numeric column via YAML.
+fev <- params$fev1_column
+if(nzchar(fev)) stopifnot(fev %in% names(d),is.numeric(d[[fev]]))
+# Table 1 variable order and definitions. Note that descriptive prior-event cutoffs
+# (>2 treated, >1 severe) differ from Prior (>=2 or >=1); verify before submission.
+summary_group <- function(z) c('Age, years'=ms(z$AGESSP),'Female, n (%)'=pr(z$GENDER==2),'Current smoker, n (%)'=pr(z$CURRENT_SMOKER_V5==1),'FEV1 % predicted'=if(nzchar(fev)) ms(z[[fev]]) else 'Not mapped','CT air trapping, %'=ms(z$Air),'CAT score'=ms(z$CAT),'SGRQ score'=ms(z$SGRQ),'mMRC grade'=ms(z$MRC1_V5),'PSS, mean (SD); median (IQR)'=paste(ms(z$PSS),mi(z$PSS),sep='; '),'Prior year: >2 total events'=pr(z$PEX_HCUDRUG_1_YEAR_BEF>2),'Prior year: >1 severe event'=pr(z$PEX_SEVERE_1_YEAR_BEF>1),'Prior frequent exacerbation history'=pr(z$Prior==1),setNames(sapply(1:5,function(i)pr(z$Income==i)),paste('Income category',1:5)))
+# Outcome/model registry: order matters for the table-building loops below.
+spec <- data.frame(y=c('Treated','Severe','CAT','CAT10','SGRQ','MMRC2'),k=c('IRR','IRR','Beta','OR','Beta','OR'),label=c('Total (treated)','Severe','CAT score','CAT ≥10','SGRQ score','mMRC ≥2'))
+```
+
+# Table 1. Participant characteristics
+
+```{r}
+# Build four stress-by-population strata plus the overall submitted cohort.
+strata <- list('COPD low (194)'=subset(groups$COPD,HighPSS==0),'COPD high (117)'=subset(groups$COPD,HighPSS==1),'TEPS low (97)'=subset(groups$TEPS,HighPSS==0),'TEPS high (49)'=subset(groups$TEPS,HighPSS==1),'Overall (457)'=original)
+t1 <- data.frame(Characteristic=names(summary_group(original)),check.names=FALSE)
+for(g in names(strata)) t1[[g]] <- unname(summary_group(strata[[g]]))
+show(t1,'Table1')
+```
+
+Percentages use available observations. Income code 6 is missing. The descriptive prior-event thresholds (>2 and >1) differ from the model covariate (treated ≥2 or severe ≥1); verify the intended descriptive labels. FEV1 must be mapped explicitly using the data dictionary.
+
+# Table 2. Subsequent respiratory exacerbations
+
+```{r}
+# Fit each of six outcomes in COPD, TEPS and Pooled. Reuse these fits in later tables.
+main <- list(); burden <- list()
+for(g in c('COPD','TEPS','Pooled')) for(i in seq_len(nrow(spec))) {
+ y<-spec$y[i]; k<-spec$k[i]; z<-groups[[g]]
+ # Define adjusted complete cases before fitting the matched crude model.
+ a<-cc(z,c(y,'PSS',base,if(k=='IRR') 'NUM_DAYS_AFTER'))
+ # Crude available uses all eligible outcome/exposure rows; matched uses adjusted rows.
+ main[[paste(g,y)]] <- list(crude=fit_one(z,y,k,character(),pop=g,model='Crude'),adjusted=fit_one(a,y,k,base,pop=g,model='Main'),matched=fit_one(a,y,k,character(),pop=g,model='Crude matched'))
+ # Descriptive burden uses nonmissing event counts and follow-up only; not model N.
+ if(k=='IRR') {b<-cc(z,c(y,'NUM_DAYS_AFTER'));py<-sum(b$NUM_DAYS_AFTER)/365.25;burden[[paste(g,y)]]<-c(Events=sum(b[[y]]),PY=py,Rate=if(py>0)100*sum(b[[y]])/py else NA)}
+}
+# Assemble COPD/TEPS count models only; pooled fits remain available for supplements.
+t2 <- do.call(rbind,lapply(c('COPD','TEPS'),function(g)do.call(rbind,lapply(1:2,function(i){y<-spec$y[i]; m<-main[[paste(g,y)]]; b<-burden[[paste(g,y)]];data.frame(Population=g,Event=spec$label[i],Events=unname(b[1]),`Person-years`=sprintf('%.2f',b[2]),`Rate per 100 PY`=sprintf('%.2f',b[3]),`Crude N; IRR (95% CI)`=cell(m$crude),`Crude p`=pfmt(m$crude$P),`Adjusted N; IRR (95% CI)`=cell(m$adjusted),`Adjusted p`=pfmt(m$adjusted$P),check.names=FALSE)}))))
+show(t2,'Table2')
+```
+
+Negative binomial regression with log person-years offset. Descriptive events and time use paired nonmissing observations, not the adjusted sample. IRR per one PSS point. * Fit warning; see diagnostics. NE = not estimable.
+
+# Table 3. Respiratory symptoms and quality of life
+
+```{r}
+# Assemble continuous and binary symptom models for COPD and TEPS.
+t3<-do.call(rbind,lapply(3:6,function(i){y<-spec$y[i];do.call(rbind,lapply(c('COPD','TEPS'),function(g){m<-main[[paste(g,y)]];data.frame(Outcome=spec$label[i],Population=g,Effect=spec$k[i],`Crude N; estimate (95% CI)`=cell(m$crude),`Crude p`=pfmt(m$crude$P),`Adjusted N; estimate (95% CI)`=cell(m$adjusted),`Adjusted p`=pfmt(m$adjusted$P),check.names=FALSE)}))}))
+show(t3,'Table3')
+```
+
+Linear regression for CAT and SGRQ; logistic regression for CAT ≥10 and mMRC ≥2. CAT is concurrent with PSS; SGRQ and mMRC are from Visit 5. Effects per PSS point.
+
+# Supplementary material
+
+## S1. Income sensitivity: COPD total (treated) exacerbations
+
+```{r}
+# Compare main model, main restricted to income-complete rows, then add numeric income.
+# This separates sample selection from additional adjustment.
+income_triplet <- function(g,y,k,ex='PSS') {
+ z<-cc(groups[[g]],c(y,ex,base,if(k=='IRR') 'NUM_DAYS_AFTER')); a<-cc(z,'Income')
+ list(Main=if(ex=='PSS') main[[paste(g,y)]]$adjusted else fit_one(z,y,k,base,ex,g,'Main'),Restricted=fit_one(a,y,k,base,ex,g,'Income restricted'),Income=fit_one(a,y,k,c(base,'Income'),ex,g,'Income adjusted'))
+}
+# Repeat for continuous PSS and binary high-vs-low PSS in COPD treated counts.
+u<-income_triplet('COPD','Treated','IRR');v<-income_triplet('COPD','Treated','IRR','HighPSS')
+tS1<-do.call(rbind,lapply(names(u),function(n)data.frame(Model=n,N=u[[n]]$N,`Continuous IRR (95% CI)`=fmt(u[[n]]),`p continuous`=pfmt(u[[n]]$P),`Binary N`=v[[n]]$N,`High vs low IRR (95% CI)`=fmt(v[[n]]),`p binary`=pfmt(v[[n]]$P),check.names=FALSE)))
+show(tS1,'TableS1')
+```
+
+Income is numeric (codes 1–5), matching the original specification. Restricted and income-adjusted models use identical participants.
+
+## S2. Income sensitivity: respiratory symptoms
+
+```{r}
+# Apply the same income comparison to four symptom outcomes in each population.
+tS2<-do.call(rbind,lapply(c('COPD','TEPS'),function(g)do.call(rbind,lapply(3:6,function(i){y<-spec$y[i];a<-income_triplet(g,y,spec$k[i]);do.call(rbind,lapply(names(a),function(n)data.frame(Population=g,Outcome=spec$label[i],Model=n,N=a[[n]]$N,`Estimate (95% CI)`=fmt(a[[n]]),p=pfmt(a[[n]]$P),check.names=FALSE)))}))))
+show(tS2,'TableS2')
+```
+
+## S3. Pooled later analyses (submitted tobacco-exposed cohort)
+
+```{r}
+# Pooled exploratory models add depression, anxiety or income separately.
+# Samples may differ across columns; do not attribute changes solely to adjustment.
+# Pooled models do not adjust for COPD status in this version.
+tS3<-do.call(rbind,lapply(c(5,3,6,1),function(i){y<-spec$y[i];k<-spec$k[i];z<-groups$Pooled;m<-main[[paste('Pooled',y)]];a<-fit_one(z,y,k,c(base,'Dep'),pop='Pooled',model='Depression');b<-fit_one(z,y,k,c(base,'Anx'),pop='Pooled',model='Anxiety');c<-fit_one(z,y,k,c(base,'Income'),pop='Pooled',model='Income adjusted');data.frame(Outcome=spec$label[i],Effect=k,Crude=cell(m$crude),Main=cell(m$adjusted),`Main + depression`=cell(a),`Main + anxiety`=cell(b),`Main + income`=cell(c),check.names=FALSE)}))
+show(tS3,'TableS3')
+```
+
+## S4. Residualized PSS (pooled, common HADS sample)
+
+```{r}
+# For each outcome, require both HADS scores and main-model variables.
+# Regress PSS on depression, anxiety, or both; use residuals as the exposure.
+# Residual uncertainty is not propagated; this is exploratory, not causal mediation.
+tS4<-do.call(rbind,lapply(c(5,3,6),function(i){y<-spec$y[i];k<-spec$k[i];z<-cc(original,c(y,'PSS',base,'Dep','Anx'));z$R_dep<-residuals(lm(PSS~Dep,z));z$R_anx<-residuals(lm(PSS~Anx,z));z$R_both<-residuals(lm(PSS~Dep+Anx,z));a<-lapply(c('R_dep','R_anx','R_both'),function(ex)fit_one(z,y,k,base,ex,'Pooled','Residualized'));data.frame(Outcome=spec$label[i],N=nrow(z),Depression=fmt(a[[1]]),Anxiety=fmt(a[[2]]),Both=fmt(a[[3]]),check.names=FALSE)}))
+show(tS4,'TableS4')
+```
+
+Residualization is outcome-specific and conditional on estimated residuals. These are exploratory estimates, not substitutes for jointly adjusted raw-PSS models.
+
+## S5. Joint HADS and same-sample sensitivity
+
+```{r}
+# On a common HADS-complete sample, fit base, base+depression, base+anxiety,
+# and base+both with raw PSS. Repeat for all six outcomes and three populations.
+tS5<-do.call(rbind,lapply(names(groups),function(g)do.call(rbind,lapply(seq_len(nrow(spec)),function(i){y<-spec$y[i];k<-spec$k[i];z<-cc(groups[[g]],c(y,'PSS',base,'Dep','Anx',if(k=='IRR') 'NUM_DAYS_AFTER'));a<-fit_one(z,y,k,base,pop=g,model='HADS restricted');b<-fit_one(z,y,k,c(base,'Dep'),pop=g,model='HADS same sample + depression');c<-fit_one(z,y,k,c(base,'Anx'),pop=g,model='HADS same sample + anxiety');j<-fit_one(z,y,k,c(base,'Dep','Anx'),pop=g,model='HADS joint');data.frame(Population=g,Outcome=spec$label[i],N=nrow(z),Main=fmt(a),Depression=fmt(b),Anxiety=fmt(c),Joint=fmt(j))}))))
+show(tS5,'TableS5')
+```
+
+## S6. Same-sample crude and main models
+
+```{r}
+# Contrast crude available, crude matched and adjusted results to distinguish
+# sample restriction from adjustment. Main tables use crude available, not matched.
+tS6<-do.call(rbind,lapply(names(main),function(n){m<-main[[n]];data.frame(Analysis=n,`Crude available`=cell(m$crude),`Crude matched`=cell(m$matched),`Main adjusted`=cell(m$adjusted),check.names=FALSE)}))
+show(tS6,'TableS6')
+```
+
+## S7. Model audit and reconciliation
+
+```{r}
+# Export every recorded fit at full precision, including errors and warnings.
+allfits<-do.call(rbind,ledger);write.csv(allfits,file.path(output_dir,'all_unrounded_estimates.csv'),row.names=FALSE)
+# Confirm identical participant IDs (not merely sample sizes).
+# Compare sorted participant IDs for selected paired analyses. Missing reference keys
+# are skipped by existing logic; this is not an exhaustive proof of all model pairs.
+checks<-do.call(rbind,lapply(names(ledger),function(key){parts<-strsplit(key,' / ',fixed=TRUE)[[1]];pair<-switch(parts[4],'Crude matched'='Main','Income adjusted'='Income restricted','HADS joint'='HADS restricted','HADS same sample + depression'='HADS restricted','HADS same sample + anxiety'='HADS restricted',NULL);if(is.null(pair))return(NULL);other<-paste(c(parts[1:3],pair),collapse=' / ');if(is.null(memberships[[other]]))return(NULL);data.frame(Model=key,Reference=other,Identical_IDs=identical(sort(memberships[[key]]),sort(memberships[[other]])))}))
+# Stop if any recorded paired comparison has unequal participant membership.
+stopifnot(all(checks$Identical_IDs));show(checks,'S7_sample_checks')
+# Export warning/error records for review; NE estimates must not be treated as null.
+flags<-subset(allfits,Status!='OK');if(nrow(flags)) show(flags[,c('Population','Outcome','Exposure','Model','N','Status')],'S7_fit_warnings') else cat('No fit warnings recorded.')
+```
+
+```{r}
+# Reference numbers are audit targets only; never used to populate manuscript results.
+# Archived sample sizes and rounded estimates are benchmarks only, not fitted inputs.
+ref<-data.frame(Population=c('COPD','COPD','TEPS','TEPS',rep('COPD',4),rep('TEPS',4)),Outcome=c('Treated','Severe','Treated','Severe',rep(c('CAT','CAT10','SGRQ','MMRC2'),2)),Model=c(rep('Crude',4),rep('Main',8)),Target_N=c(294,294,129,129,287,287,284,286,135,135,132,135),Target_Estimate=c(1.07,1.01,1.03,1.01,.49,1.13,.65,1.03,.54,1.16,1.08,1.08))
+# Compare calculated results against benchmarks; missing estimates remain unmatched/NA.
+audit<-merge(ref,subset(allfits,Exposure=='PSS'),by=c('Population','Outcome','Model'),all.x=TRUE);audit$N_match<-audit$Target_N==audit$N;audit$Rounded_match<-abs(audit$Target_Estimate-round(audit$Estimate,2))<1e-8
+show(audit[,c('Population','Outcome','Model','Target_N','N','Target_Estimate','Estimate','N_match','Rounded_match','Status')],'S7_reconciliation')
+```
+
+```{r}
+# Candidate FEV1 names for manual dictionary verification.
+# Print potential FEV1 columns for manual data-dictionary mapping (not automatic selection).
+cat('FEV1 candidate columns:',paste(grep('FEV',names(d),ignore.case=TRUE,value=TRUE),collapse=', '))
+# Record R/platform/package versions for reproducibility.
+writeLines(capture.output(sessionInfo()),file.path(output_dir,'sessionInfo.txt'))
+cat('\nAggregate CSV output folder:',output_dir)
+```
+
+Before submission: resolve discrepancies against archived fits, confirm FEV1 mapping and prior-event descriptive thresholds, and review sparse TEPS estimates. Imputation/MNAR and spline analyses are not implemented in this focused reporting workflow; these require separate specifications. No participant IDs are exported.

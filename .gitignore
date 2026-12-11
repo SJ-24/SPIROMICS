@@ -5,6 +5,8 @@
 *.Rproj
 *.docx
 *.xlsx
+*.csv
 *.html
+*.txt
 .DS_Store
 .positai
