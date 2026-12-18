@@ -1166,194 +1166,167 @@ To account for excess zeros in the count outcome variable, we fitted a Zero-Infl
 
 \newpage
 
-**Sensitivity Analysis: Association of Stress with Symptoms in in Tobacco Exposed with and without COPD groups (Controlling for Income)**
-```{r SA: Association of Stress with Symptoms, eval=TRUE, include=TRUE, warning=FALSE, message=FALSE, echo=FALSE}
-nmodel <- 4
-npats <- numeric(nmodel)
+**Sensitivity Analysis: Association between perceived stress and symptoms in COPD and TEPS across five models**
 
-# Model 1: CAT continuous
-model1 <- lm(COPDSCORE_SSP ~ PSS + AGESSP + GENDER + prior_exac_category + DEM4, data = COPD_data)
-sum1 <- summary(model1)
-npats[1] <- nobs(model1)
-
-# Model 2: CAT >=10 logistic
-model2 <- glm(ifelse(COPDSCORE_SSP >= 10, 1, 0) ~ PSS + AGESSP + GENDER + prior_exac_category + DEM4,
-              data = COPD_data, family = binomial)
-
-sum2 <- summary(model2)
-npats[2] <- nobs(model2)
-
-# Model 3: SGRQ continuous
-model3 <- lm(SGR_TOTALSCORE_V5_A ~ PSS + AGESSP + GENDER + prior_exac_category + DEM4, data = COPD_data)
-sum3 <- summary(model3)
-npats[3] <- nobs(model3)
-
-# Model 4: MMRC >=2 logistic
-model4 <- glm(ifelse(MRC1_V5 >= 2, 1, 0) ~ PSS + AGESSP + GENDER + prior_exac_category + DEM4,
-              data = COPD_data, family = binomial)
-
-sum4 <- summary(model4)
-npats[4] <- nobs(model4)
-
-
-# Continuous models
-beta1  <- sum1$coefficients["PSS","Estimate"]
-p1     <- sum1$coefficients["PSS","Pr(>|t|)"]
-CI1    <- confint(model1)["PSS",]
-
-beta3  <- sum3$coefficients["PSS","Estimate"]
-p3     <- sum3$coefficients["PSS","Pr(>|t|)"]
-CI3    <- confint(model3)["PSS",]
-
-# Logistic CAT>=10
-OR2    <- exp(sum2$coefficients["PSS","Estimate"])
-CI2    <- exp(confint(model2)["PSS",])
-p2     <- sum2$coefficients["PSS","Pr(>|z|)"]
-
-# Logistic MMRC
-OR4    <- exp(sum4$coefficients["PSS","Estimate"])
-CI4    <- exp(confint(model4)["PSS",])
-p4     <- sum4$coefficients["PSS","Pr(>|z|)"]
-
-results_df <- data.frame(
-  Variable = "Perceived Stress (continuous)",
-  
-  Beta1 = sprintf("%.2f (%.2f, %.2f)", beta1, CI1[1], CI1[2]),
-  P1 = ifelse(p1 < 0.005, "<0.001", sprintf("%.2f", p1)),
-  
-  AOR2 = sprintf("%.2f (%.2f, %.2f)", OR2, CI2[1], CI2[2]),
-  P2 = ifelse(p2 < 0.005, "<0.001", sprintf("%.2f", p2)),
-  
-  Beta3 = sprintf("%.2f (%.2f, %.2f)", beta3, CI3[1], CI3[2]),
-  P3 = ifelse(p3 < 0.005, "<0.001", sprintf("%.2f", p3)),
-  
-  AOR4 = sprintf("%.2f (%.2f, %.2f)", OR4, CI4[1], CI4[2]),
-  P4 = ifelse(p4 < 0.005, "<0.001", sprintf("%.2f", p4))
+```{r symptom_sensitivity_setup, include=FALSE, warning=FALSE, message=FALSE}
+symptom_outcomes <- list(
+  "CAT score" = list(expression = "COPDSCORE_SSP", binary = FALSE),
+  "CAT ≥10" = list(expression = "ifelse(COPDSCORE_SSP >= 10, 1, 0)", binary = TRUE),
+  "SGRQ score" = list(expression = "SGR_TOTALSCORE_V5_A", binary = FALSE),
+  "mMRC ≥2" = list(expression = "ifelse(MRC1_V5 >= 2, 1, 0)", binary = TRUE)
 )
-
-results_df <- rbind(
-  c(NA,
-    rep(paste0("CAT Score (n=", npats[1], ")"), 2),
-    rep(paste0("CAT ≥10 (n=", npats[2], ")"), 2),
-    rep(paste0("SGRQ Score (n=", npats[3], ")"), 2),
-    rep(paste0("MMRC ≥2 (n=", npats[4], ")"), 2)
-  ),
-  c(NA,
-    "Beta (95% CI)", "P-value",
-    "AOR (95% CI)", "P-value",
-    "Beta (95% CI)", "P-value",
-    "AOR (95% CI)", "P-value"
-  ),
-  results_df
+symptom_predictors <- list(
+  "Model 1" = c("PSS"),
+  "Model 2" = c("PSS", "AGESSP", "GENDER", "prior_exac_category"),
+  "Model 3" = c("PSS", "AGESSP", "GENDER", "prior_exac_category", "DEM4"),
+  "Model 4" = c("PSS", "AGESSP", "GENDER", "prior_exac_category", "HDS_ANXIETYSCORE_V5"),
+  "Model 5" = c("PSS", "AGESSP", "GENDER", "prior_exac_category", "HDS_DEPRESSIONSCORE_V5")
 )
+symptom_populations <- list("Tobacco Exposed with COPD group" = COPD_data,
+                            "Tobacco Exposed without COPD group (TEPS)" = Smokers_data)
+symptom_variables <- c("PSS", "AGESSP", "GENDER", "prior_exac_category", "DEM4",
+                       "HDS_ANXIETYSCORE_V5", "HDS_DEPRESSIONSCORE_V5")
+symptom_variable_labels <- c("Perceived Stress (Continuous)", "Age", "Sex",
+                              "Prior frequent exacerbation history", "Income", "Anxiety", "Depression")
 
+build_symptom_table_data <- function(outcome) {
+  table_rows <- list()
+  group_rows <- integer()
+  model_header_rows <- integer()
+  sig_cells <- list()
+  for (population_name in names(symptom_populations)) {
+    d <- symptom_populations[[population_name]]
+    models <- lapply(symptom_predictors, function(predictors) {
+      f <- as.formula(paste(outcome$expression, "~", paste(predictors, collapse = " + ")))
+      if (outcome$binary) glm(f, data = d, family = binomial(link = "logit")) else lm(f, data = d)
+    })
+    n_obs <- sapply(models, nobs)
+    group_rows <- c(group_rows, length(table_rows) + 1L)
+    table_rows[[length(table_rows) + 1L]] <- rep(population_name, 11)
+    model_header_rows <- c(model_header_rows, length(table_rows) + 1L)
+    model_row <- c("Variable", unlist(Map(function(label, n) rep(paste0(label, " (n=", n, ")"), 2), names(models), n_obs)))
+    table_rows[[length(table_rows) + 1L]] <- model_row
+    stat_label <- if (outcome$binary) "AOR (95% CI)" else "Beta (95% CI)"
+    table_rows[[length(table_rows) + 1L]] <- c("Variable", rep(c(stat_label, "P-value"), length(models)))
 
-######## smoker
+    for (v in seq_along(symptom_variables)) {
+      variable <- symptom_variables[v]
+      row <- c(symptom_variable_labels[v], rep("", 10))
+      for (m in seq_along(models)) {
+        model <- models[[m]]
+        coef_table <- coef(summary(model))
+        if (variable %in% rownames(coef_table)) {
+          estimate <- coef_table[variable, "Estimate"]
+          p_col <- grep("^Pr\\(", colnames(coef_table), value = TRUE)[1]
+          p_value <- coef_table[variable, p_col]
+          ci <- confint(model)[variable, ]
+          if (outcome$binary) {
+            estimate <- exp(estimate)
+            ci <- exp(ci)
+          }
+          row[1 + (m - 1) * 2 + 1] <- sprintf("%.2f (%.2f, %.2f)", estimate, ci[1], ci[2])
+          row[1 + (m - 1) * 2 + 2] <- ifelse(p_value < 0.001, "<0.001", sprintf("%.3f", p_value))
+          if (!is.na(p_value) && p_value < 0.05) {
+            estimate_col <- 2 + (m - 1) * 2
+            sig_cells[[length(sig_cells) + 1L]] <- c(length(table_rows) + 1L, estimate_col, estimate_col + 1L)
+          }
+        }
+      }
+      table_rows[[length(table_rows) + 1L]] <- row
+    }
+    aic_row <- c("AIC", rep("", 10))
+    for (m in seq_along(models)) aic_row[1 + (m - 1) * 2 + 1] <- sprintf("%.1f", AIC(models[[m]]))
+    table_rows[[length(table_rows) + 1L]] <- aic_row
+  }
+  result <- as.data.frame(do.call(rbind, table_rows), stringsAsFactors = FALSE)
+  names(result) <- c("Variable", unlist(lapply(1:5, function(i) c(paste0("Estimate_M", i), paste0("P_value_M", i)))))
+  list(data = result, group_rows = group_rows, model_header_rows = model_header_rows, sig_cells = sig_cells)
+}
 
-# Model 1: CAT continuous
-model1 <- lm(COPDSCORE_SSP ~ PSS + AGESSP + GENDER + prior_exac_category + DEM4, data = Smokers_data)
-sum1 <- summary(model1)
-npats[1] <- nobs(model1)
+symptom_table_data <- lapply(symptom_outcomes, build_symptom_table_data)
 
-# Model 2: CAT >=10 logistic
-model2 <- glm(ifelse(COPDSCORE_SSP >= 10, 1, 0) ~ PSS + AGESSP + GENDER + prior_exac_category + DEM4,
-              data = Smokers_data, family = binomial)
-
-sum2 <- summary(model2)
-npats[2] <- nobs(model2)
-
-# Model 3: SGRQ continuous
-model3 <- lm(SGR_TOTALSCORE_V5_A ~ PSS + AGESSP + GENDER + prior_exac_category + DEM4, data = Smokers_data)
-sum3 <- summary(model3)
-npats[3] <- nobs(model3)
-
-# Model 4: MMRC >=2 logistic
-model4 <- glm(ifelse(MRC1_V5 >= 2, 1, 0) ~ PSS + AGESSP + GENDER + prior_exac_category + DEM4,
-              data = Smokers_data, family = binomial)
-
-sum4 <- summary(model4)
-npats[4] <- nobs(model4)
-
-
-# Continuous models
-beta1  <- sum1$coefficients["PSS","Estimate"]
-p1     <- sum1$coefficients["PSS","Pr(>|t|)"]
-CI1    <- confint(model1)["PSS",]
-
-beta3  <- sum3$coefficients["PSS","Estimate"]
-p3     <- sum3$coefficients["PSS","Pr(>|t|)"]
-CI3    <- confint(model3)["PSS",]
-
-# Logistic CAT>=10
-OR2    <- exp(sum2$coefficients["PSS","Estimate"])
-CI2    <- exp(confint(model2)["PSS",])
-p2     <- sum2$coefficients["PSS","Pr(>|z|)"]
-
-# Logistic MMRC
-OR4    <- exp(sum4$coefficients["PSS","Estimate"])
-CI4    <- exp(confint(model4)["PSS",])
-p4     <- sum4$coefficients["PSS","Pr(>|z|)"]
-
-
-results_df <- rbind(results_df,
-                    c(NA,rep("Tobacco Exposed without COPD group",8)),
-                    c(NA,
-                      rep(paste0("CAT Score (n=", npats[1], ")"), 2),
-                      rep(paste0("CAT ≥10 (n=", npats[2], ")"), 2),
-                      rep(paste0("SGRQ Score (n=", npats[3], ")"), 2),
-                      rep(paste0("MMRC ≥2 (n=", npats[4], ")"), 2)
-                    ),
-                    c(NA,
-                      "Beta (95% CI)", "P-value",
-                      "AOR (95% CI)", "P-value",
-                      "Beta (95% CI)", "P-value",
-                      "AOR (95% CI)", "P-value"
-                    ),
-                    data.frame(
-                      Variable = "Perceived Stress (continuous)",
-                      
-                      Beta1 = sprintf("%.2f (%.2f, %.2f)", beta1, CI1[1], CI1[2]),
-                      P1 = ifelse(p1 < 0.005, "<0.001", sprintf("%.2f", p1)),
-                      
-                      AOR2 = sprintf("%.2f (%.2f, %.2f)", OR2, CI2[1], CI2[2]),
-                      P2 = ifelse(p2 < 0.005, "<0.001", sprintf("%.2f", p2)),
-                      
-                      Beta3 = sprintf("%.2f (%.2f, %.2f)", beta3, CI3[1], CI3[2]),
-                      P3 = ifelse(p3 < 0.005, "<0.001", sprintf("%.2f", p3)),
-                      
-                      AOR4 = sprintf("%.2f (%.2f, %.2f)", OR4, CI4[1], CI4[2]),
-                      P4 = ifelse(p4 < 0.005, "<0.001", sprintf("%.2f", p4))
-                    ))
-
-
-typology_header = data.frame(
-  col_keys = colnames(results_df),
-  what = c("Variable", rep("Tobacco Exposed with COPD group", 8)),
-  stringsAsFactors = FALSE
-)
-
-# Create flextable
-ft <- flextable(results_df) %>%
-  set_header_df(mapping = typology_header, key = "col_keys") %>%
-  merge_h(part = "header") %>%
-  merge_h(i = c(1,4,5)) %>%
-  align(align = "center", part = "all") %>%
-  bold(j = 1, part = "body") %>%
-  bold(i = c(1, 4, 5), part = "body") %>%
-  bold(i = c(3,7), j = c(1:7), part = "body") %>%
-  # bold(i = c(7), part = "body") %>%
-  bold(part = "header") %>%
-  bg(bg="#EEEEEE", part = "header") %>%
-  bg(i = 4, bg="#EEEEEE", part = "body") %>%
-  theme_box() %>%
-  align(align = "center",part = "all") %>%
-  font(fontname = "Times New Roman",part = "all") %>% 
-  fontsize(size = 8, part = "all") %>% 
-  autofit()
-
-ft
-
+render_symptom_table <- function(outcome_name) {
+  x <- symptom_table_data[[outcome_name]]
+  ft <- flextable(x$data) %>%
+    delete_part(part = "header") %>%
+    merge_h(i = x$group_rows, part = "body") %>%
+    merge_h(i = x$model_header_rows, part = "body") %>%
+    bold(i = c(x$group_rows, x$model_header_rows, unlist(x$model_header_rows + 1L)), part = "body") %>%
+    bg(i = c(x$group_rows, x$model_header_rows, unlist(x$model_header_rows + 1L)), bg = "#EEEEEE", part = "body") %>%
+    theme_box() %>%
+    align(align = "center", part = "all") %>%
+    font(fontname = "Times New Roman", part = "all") %>%
+    fontsize(size = 6, part = "all") %>%
+    autofit()
+  for (cell in x$sig_cells) {
+    ft <- bold(ft, i = as.integer(cell[1]), j = as.integer(cell[2]), part = "body")
+    ft <- bold(ft, i = as.integer(cell[1]), j = as.integer(cell[3]), part = "body")
+  }
+  ft
+}
 ```
+
+**Table. CAT score**
+```{r symptom_table_cat, echo=FALSE, warning=FALSE, message=FALSE}
+render_symptom_table("CAT score")
+```
+
+Model 1: PSS only.
+
+Model 2: PSS + age + sex + prior exacerbation history.
+
+Model 3: Model 2 + income.
+
+Model 4: Model 2 + anxiety.
+
+Model 5: Model 2 + depression.
+
+**Table. CAT ≥10**
+```{r symptom_table_cat_binary, echo=FALSE, warning=FALSE, message=FALSE}
+render_symptom_table("CAT ≥10")
+```
+
+Model 1: PSS only.
+
+Model 2: PSS + age + sex + prior exacerbation history.
+
+Model 3: Model 2 + income.
+
+Model 4: Model 2 + anxiety.
+
+Model 5: Model 2 + depression.
+
+**Table. SGRQ score**
+```{r symptom_table_sgrq, echo=FALSE, warning=FALSE, message=FALSE}
+render_symptom_table("SGRQ score")
+```
+
+Model 1: PSS only.
+
+Model 2: PSS + age + sex + prior exacerbation history.
+
+Model 3: Model 2 + income.
+
+Model 4: Model 2 + anxiety.
+
+Model 5: Model 2 + depression.
+
+**Table. mMRC ≥2**
+```{r symptom_table_mmrc, echo=FALSE, warning=FALSE, message=FALSE}
+render_symptom_table("mMRC ≥2")
+```
+
+Model 1: PSS only.
+
+Model 2: PSS + age + sex + prior exacerbation history.
+
+Model 3: Model 2 + income.
+
+Model 4: Model 2 + anxiety.
+
+Model 5: Model 2 + depression.
+
+CAT and SGRQ report beta coefficients; CAT ≥10 and mMRC ≥2 report adjusted odds ratios. Estimates are for a one-point increase in continuous PSS.
 
 \newpage 
 
