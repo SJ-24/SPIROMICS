@@ -960,14 +960,29 @@ ft
 \newpage
 **Supplemental Table 5. Association between perceived stress and total exacerbations in the following 12 months in COPD (Negative Binomial Regression)**
 ```{r (NB total) Association of Stress with total exacerbations, eval=TRUE, warning=FALSE, message=FALSE, echo=FALSE}
-nmodel <- length(COPD_HCUDRUG_NB_models)
+table5_models <- list(
+  `Model 1` = COPD_HCUDRUG_NB_models$unadjusted_model1,
+  `Model 2` = COPD_HCUDRUG_NB_models$adjusted_model2,
+  `Model 3` = COPD_HCUDRUG_NB_models$adjusted_model3,
+  `Model 4` = MASS::glm.nb(
+    PEX_HCUDRUG_1_YEAR_AFT ~ PSS + AGESSP + GENDER + prior_exac_category +
+      HDS_ANXIETYSCORE_V5 + offset(log(NUM_DAYS_AFTER)),
+    data = COPD_data
+  ),
+  `Model 5` = MASS::glm.nb(
+    PEX_HCUDRUG_1_YEAR_AFT ~ PSS + AGESSP + GENDER + prior_exac_category +
+      HDS_DEPRESSIONSCORE_V5 + offset(log(NUM_DAYS_AFTER)),
+    data = COPD_data
+  )
+)
+nmodel <- length(table5_models)
 
 # Get number of observations for each model
-n_obs <- sapply(COPD_HCUDRUG_NB_models, function(m) nrow(model.frame(m)))
+n_obs <- sapply(table5_models, function(m) nrow(model.frame(m)))
 
 # Extract and merge results
-count_results <- lapply(COPD_HCUDRUG_NB_models, get_model_results)
-AIC_vals <- round(sapply(COPD_HCUDRUG_NB_models, AIC), 1)
+count_results <- lapply(table5_models, get_model_results)
+AIC_vals <- round(sapply(table5_models, AIC), 1)
 
 # Merge by Variable
 results_df <- reduce(seq_along(count_results), function(df, i) {
@@ -976,7 +991,8 @@ results_df <- reduce(seq_along(count_results), function(df, i) {
   if (i == 1) count_results[[i]] else full_join(df, count_results[[i]], by = "Variable")
 }, .init = count_results[[1]])
 
-results_df$Variable <- c("Perceived Stress \n (Continuous)", "Age", "Sex", "Prior frequent exacerbation history", "Income")
+results_df$Variable <- c("Perceived Stress (Continuous)", "Age", "Sex", "Prior frequent exacerbation history",
+                         "Income", "Anxiety", "Depression")
 
 # Convert to data.frame for flextable
 results_df <- as.data.frame(results_df)
@@ -988,7 +1004,7 @@ AIC_row <- c(
 
 results_df <- rbind(results_df, AIC_row)
 
-model_labels <- paste0("Model ", seq_along(COPD_HCUDRUG_NB_models), " (n=", n_obs, ")")
+model_labels <- paste0(names(table5_models), " (n=", n_obs, ")")
 results_df <- rbind(c("Variable", rep(model_labels, each = 2)), 
                     c(NA, rep(c("IRR (95% CI)", "P-value"), times = nmodel)),
                     results_df)
@@ -1028,13 +1044,17 @@ ft <- ft %>% font(fontname = "Times New Roman",part = "all") %>%
 ft
 ```
 
-Offset: Number of follow-up days
+Offset: log of number of follow-up days.
 
-Models 1-3: Unadjusted
+Model 1: PSS only.
 
-Model 4: exacerbation ~ PSS + age + sex + prior exacerbation history 
+Model 2: PSS + age + sex + prior exacerbation history.
 
-Model 5: exacerbation ~ PSS + age + sex + prior exacerbation history + income (Sensitivity Analysis)
+Model 3: Model 2 + income.
+
+Model 4: Model 2 + anxiety.
+
+Model 5: Model 2 + depression.
 
 
 # Appendix A. Statistical Methods: Exacerbation Count Modeling 
