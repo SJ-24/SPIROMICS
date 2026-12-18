@@ -60,7 +60,7 @@ get_model_results <- function(model) {
 
 ```
 
-**Figure 2. Respiratory Symptoms (CAT, SGRQ, MMRC) by Stress Level**
+**Figure 1. Respiratory Symptoms (CAT, SGRQ, MMRC) by Stress Level**
 ```{r respiratory symptoms (bar plot), eval=TRUE, include=TRUE, warning=FALSE, message=FALSE, echo=FALSE, fig.width=10, fig.height=5, dpi=300, out.width="\\linewidth"}
 plot.dat <- data.frame(
   Group = rep(COPD_smoker_data$Group, 2),
@@ -120,10 +120,10 @@ p.MMRC.freq <- ggplot(plot.dat, aes(x = MMRC, y = Relative_Freq, fill = Group,
 (combined_plot <- p.score + p.MMRC.freq + plot_layout(guides = "collect") & theme(legend.position = "bottom"))
 ```
 
-Figure 2. Distribution of COPD Assessment Test (CAT) score, St. George’s Respiratory Questionnaire (SGRQ) score, and Modified Medical Research Counsil Score across 4 stress x presence of obstruction groups.  Panel on left: Boxplot of CAT and SGRQ scores by group. The central line represents the median, boxes indicate the interquartile range, and the whiskers represent the range of observed values. Panel on right:  Bars represent the relative frequency (%) of individuals in each group with a specific MMRC score (0-4).  In both panels, darker shading refers to current smokers, while light shading refers to former. Sample size includes: CAT score n=`r sum(!is.na(COPD_smoker_data$COPDSCORE_SSP))`, SGRQ n=`r sum(!is.na(COPD_smoker_data$SGR_TOTALSCORE_V5_A))`, MMRC n=`r sum(!is.na(COPD_smoker_data$MRC1_V5))` 
+Figure 1. Distribution of COPD Assessment Test (CAT) score, St. George’s Respiratory Questionnaire (SGRQ) score, and Modified Medical Research Counsil Score across 4 stress x presence of obstruction groups.  Panel on left: Boxplot of CAT and SGRQ scores by group. The central line represents the median, boxes indicate the interquartile range, and the whiskers represent the range of observed values. Panel on right:  Bars represent the relative frequency (%) of individuals in each group with a specific MMRC score (0-4).  In both panels, darker shading refers to current smokers, while light shading refers to former. Sample size includes: CAT score n=`r sum(!is.na(COPD_smoker_data$COPDSCORE_SSP))`, SGRQ n=`r sum(!is.na(COPD_smoker_data$SGR_TOTALSCORE_V5_A))`, MMRC n=`r sum(!is.na(COPD_smoker_data$MRC1_V5))`
 
 
-**Figure 3.  Annualized Exacerbation Rate per 100 person-years in the Following 12 Months (Tobacco exposed with and without COPD)**
+**Figure 2.  Annualized Exacerbation Rate per 100 person-years in the Following 12 Months (Tobacco exposed with and without COPD)**
 ```{r Annualized Exacerbation Rate, eval=FALSE, warning=FALSE, message=FALSE, echo=FALSE, fig.width=10, fig.height=5, dpi=300, out.width="100%"}
 bootstrap_rate <- function(counts, times, B = 500000){
   # remove missing pairs
@@ -194,7 +194,7 @@ rate_summary$Group <- factor(rate_summary$Group, levels = c("Low Stress TEPS",
           legend.position = "bottom"))
 ```
 
-Figure 3. Annualized exacerbation rates were calculated using subject-level bootstrap resampling (500,000 iterations). For each iteration, participants were resampled with replacement, total events and person-time were recomputed, and the annualized rate was obtained. The bootstrap mean and 95% interval (2.5th–97.5th) were reported.  Bars represent annualized mean exacerbation rate. Errors bars indicate 95% interval. Groups are defined as ..  In both panels, darker shading refers to current smokers, while light shading refers to former. Sample size = `r sum(!is.na(COPD_smoker_data$PEX_HCUDRUG_1_YEAR_AFT))`.
+Figure 2. Annualized exacerbation rates were calculated using subject-level bootstrap resampling (500,000 iterations). For each iteration, participants were resampled with replacement, total events and person-time were recomputed, and the annualized rate was obtained. The bootstrap mean and 95% interval (2.5th–97.5th) were reported.  Bars represent annualized mean exacerbation rate. Errors bars indicate 95% interval. Groups are defined as ..  In both panels, darker shading refers to current smokers, while light shading refers to former. Sample size = `r sum(!is.na(COPD_smoker_data$PEX_HCUDRUG_1_YEAR_AFT))`.
 
 ```{r all logistic_regression, eval=TRUE, include=TRUE, warning=FALSE, message=FALSE, echo=FALSE}
 # # Define model formulas (as actual formula objects, not strings)
@@ -347,7 +347,7 @@ Smokers_SEVERE_NB_models <- lapply(formulas, function(f) glm.nb(f, data = Smoker
 
 \newpage
 
-**Figure 5. Association between perceived stress and exacerbations (total and severe) in the following 12 months in Tobacco Exposed with COPD group (Negative binomial regression) **
+**Figure 3. Association between perceived stress and exacerbations (total and severe) in the following 12 months in Tobacco Exposed with COPD group (Negative binomial regression) **
 
 ```{r figure_NB_exacerbation, eval=TRUE, include=TRUE, warning=FALSE, message=FALSE, echo=FALSE, fig.width=6}
 nmodel = 2
@@ -422,7 +422,7 @@ plot.dat$Exacerbation <- factor(plot.dat$Exacerbation, levels = c("Total", "Trea
     coord_flip() + 
     theme(text = element_text(size = 10)))
 ```
-Figure 5. Association between stress and count of future exacerbations by severity using negative binomial regression. Points represent incidence rate ratios and horizontal lines indicate 95% confidence intervals. The vertical dashed line at zero denotes the null value.  Results are shown for Model 1 and Model 2 for total and severe exacerbations  
+Figure 3. Association between stress and count of future exacerbations by severity using negative binomial regression. Points represent incidence rate ratios and horizontal lines indicate 95% confidence intervals. The vertical dashed line at zero denotes the null value.  Results are shown for Model 1 and Model 2 for total and severe exacerbations
 
 Model 1: Unadjusted (n = `r nrow(COPD_SEVERE_NB_models$unadjusted_model1$model)`)
 
@@ -680,7 +680,7 @@ ft
 Models adjusted for age, sex, and prior exacerbation history.
 
 
-# SUPPLEMENTAL TABLES AND FIGURES
+# SUPPLEMENTAL TABLES
 **Supplemental Table 1. Baseline Exacerbation Characteristics by Stress Level**
 ```{r Baseline Exacerbation Characteristics, eval=FALSE, warning=FALSE, message=FALSE, echo=FALSE}
 group_order <- c(
@@ -1056,7 +1056,7 @@ ft
 ```
 
 \newpage
-**Supplemental Table 5. Association between perceived stress and total exacerbations in the following 12 months in COPD (Negative Binomial Regression)**
+**Supplemental Table 3. Association between perceived stress and total exacerbations in the following 12 months in COPD (Negative Binomial Regression)**
 ```{r (NB total) Association of Stress with total exacerbations, eval=TRUE, warning=FALSE, message=FALSE, echo=FALSE}
 table5_models <- list(
   `Model 1` = COPD_HCUDRUG_NB_models$unadjusted_model1,
@@ -1266,7 +1266,7 @@ render_symptom_table <- function(outcome_name) {
 }
 ```
 
-**Table. CAT score**
+**Supplemental Table 4. Sensitivity analysis: association between perceived stress and CAT score in COPD and TEPS (Linear Regression)**
 ```{r symptom_table_cat, echo=FALSE, warning=FALSE, message=FALSE}
 render_symptom_table("CAT score")
 ```
@@ -1281,7 +1281,7 @@ Model 4: Model 2 + anxiety.
 
 Model 5: Model 2 + depression.
 
-**Table. CAT ≥10**
+**Supplemental Table 5. Sensitivity analysis: association between perceived stress and CAT ≥10 in COPD and TEPS (Logistic Regression)**
 ```{r symptom_table_cat_binary, echo=FALSE, warning=FALSE, message=FALSE}
 render_symptom_table("CAT ≥10")
 ```
@@ -1296,7 +1296,7 @@ Model 4: Model 2 + anxiety.
 
 Model 5: Model 2 + depression.
 
-**Table. SGRQ score**
+**Supplemental Table 6. Sensitivity analysis: association between perceived stress and SGRQ score in COPD and TEPS (Linear Regression)**
 ```{r symptom_table_sgrq, echo=FALSE, warning=FALSE, message=FALSE}
 render_symptom_table("SGRQ score")
 ```
@@ -1311,7 +1311,7 @@ Model 4: Model 2 + anxiety.
 
 Model 5: Model 2 + depression.
 
-**Table. mMRC ≥2**
+**Supplemental Table 7. Sensitivity analysis: association between perceived stress and mMRC ≥2 in COPD and TEPS (Logistic Regression)**
 ```{r symptom_table_mmrc, echo=FALSE, warning=FALSE, message=FALSE}
 render_symptom_table("mMRC ≥2")
 ```
@@ -1330,7 +1330,7 @@ CAT and SGRQ report beta coefficients; CAT ≥10 and mMRC ≥2 report adjusted o
 
 \newpage 
 
-**Supplemental Table 7: sensitivity Analysis: Association between perceived stress (binary) and total exacerbations in the following 12 months in Tobacco Exposed with COPD (Negative Binomial Regression)**
+**Supplemental Table 8. Sensitivity analysis: Association between perceived stress (binary) and total exacerbations in the following 12 months in Tobacco Exposed with COPD (Negative Binomial Regression)**
 ```{r SA: (NB total) Association of Stress with total exacerbations, eval=TRUE, warning=FALSE, message=FALSE, echo=FALSE}
 binary_table5_models <- list(
   `Model 1` = MASS::glm.nb(
