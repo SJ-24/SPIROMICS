@@ -1357,29 +1357,42 @@ ft
 
 \newpage 
 
-**Sensitivity Analysis: Association between perceived stress (binary) and total exacerbations in the following 12 months in Tobacco Exposed with COPD (Negative Binomial Regression)**
+**Supplemental Table 7: sensitivity Analysis: Association between perceived stress (binary) and total exacerbations in the following 12 months in Tobacco Exposed with COPD (Negative Binomial Regression)**
 ```{r SA: (NB total) Association of Stress with total exacerbations, eval=TRUE, warning=FALSE, message=FALSE, echo=FALSE}
-# Define model formulas (as actual formula objects, not strings)
-formulas <- list(
-  unadjusted_model1 = as.formula(PEX_HCUDRUG_1_YEAR_AFT ~ PSS_group + offset(log(NUM_DAYS_AFTER))),
-  unadjusted_model2 = as.formula(PEX_HCUDRUG_1_YEAR_AFT ~ AGESSP + offset(log(NUM_DAYS_AFTER))),
-  unadjusted_model3 = as.formula(PEX_HCUDRUG_1_YEAR_AFT ~ GENDER + offset(log(NUM_DAYS_AFTER))),
-  # adjusted_model = as.formula(PEX_HCUDRUG_1_YEAR_AFT ~ PSS + AGESSP + GENDER+ offset(log(NUM_DAYS_AFTER))),
-  adjusted_model2 = as.formula(PEX_HCUDRUG_1_YEAR_AFT ~ PSS_group + AGESSP + GENDER + prior_exac_category + offset(log(NUM_DAYS_AFTER))),
-  adjusted_model3 = as.formula(PEX_HCUDRUG_1_YEAR_AFT ~ PSS_group + AGESSP + GENDER + prior_exac_category + DEM4 + offset(log(NUM_DAYS_AFTER)))
+binary_table5_models <- list(
+  `Model 1` = MASS::glm.nb(
+    PEX_HCUDRUG_1_YEAR_AFT ~ PSS_group + offset(log(NUM_DAYS_AFTER)),
+    data = COPD_data
+  ),
+  `Model 2` = MASS::glm.nb(
+    PEX_HCUDRUG_1_YEAR_AFT ~ PSS_group + AGESSP + GENDER + prior_exac_category +
+      offset(log(NUM_DAYS_AFTER)),
+    data = COPD_data
+  ),
+  `Model 3` = MASS::glm.nb(
+    PEX_HCUDRUG_1_YEAR_AFT ~ PSS_group + AGESSP + GENDER + prior_exac_category +
+      DEM4 + offset(log(NUM_DAYS_AFTER)),
+    data = COPD_data
+  ),
+  `Model 4` = MASS::glm.nb(
+    PEX_HCUDRUG_1_YEAR_AFT ~ PSS_group + AGESSP + GENDER + prior_exac_category +
+      HDS_ANXIETYSCORE_V5 + offset(log(NUM_DAYS_AFTER)),
+    data = COPD_data
+  ),
+  `Model 5` = MASS::glm.nb(
+    PEX_HCUDRUG_1_YEAR_AFT ~ PSS_group + AGESSP + GENDER + prior_exac_category +
+      HDS_DEPRESSIONSCORE_V5 + offset(log(NUM_DAYS_AFTER)),
+    data = COPD_data
+  )
 )
-
-# Fit models
-COPD_HCUDRUG_NB_models <- lapply(formulas, function(f) glm.nb(f, data = COPD_data))
-
-nmodel <- length(COPD_HCUDRUG_NB_models)
+nmodel <- length(binary_table5_models)
 
 # Get number of observations for each model
-n_obs <- sapply(COPD_HCUDRUG_NB_models, function(m) nrow(model.frame(m)))
+n_obs <- sapply(binary_table5_models, function(m) nrow(model.frame(m)))
 
 # Extract and merge results
-count_results <- lapply(COPD_HCUDRUG_NB_models, get_model_results)
-AIC_vals <- round(sapply(COPD_HCUDRUG_NB_models, AIC), 1)
+count_results <- lapply(binary_table5_models, get_model_results)
+AIC_vals <- round(sapply(binary_table5_models, AIC), 1)
 
 # Merge by Variable
 results_df <- reduce(seq_along(count_results), function(df, i) {
@@ -1388,7 +1401,8 @@ results_df <- reduce(seq_along(count_results), function(df, i) {
   if (i == 1) count_results[[i]] else full_join(df, count_results[[i]], by = "Variable")
 }, .init = count_results[[1]])
 
-results_df$Variable <- c("Perceived Stress \n (Binary)", "Age", "Sex", "Prior frequent exacerbation history", "Income")
+results_df$Variable <- c("Perceived Stress (Binary)", "Age", "Sex", "Prior frequent exacerbation history",
+                         "Income", "Anxiety (Continuous)", "Depression (Continuous)")
 
 # Convert to data.frame for flextable
 results_df <- as.data.frame(results_df)
@@ -1400,7 +1414,7 @@ AIC_row <- c(
 
 results_df <- rbind(results_df, AIC_row)
 
-model_labels <- paste0("Model ", seq_along(COPD_HCUDRUG_NB_models), " (n=", n_obs, ")")
+model_labels <- paste0(names(binary_table5_models), " (n=", n_obs, ")")
 results_df <- rbind(c("Variable", rep(model_labels, each = 2)), 
                     c(NA, rep(c("IRR (95% CI)", "P-value"), times = nmodel)),
                     results_df)
@@ -1440,10 +1454,14 @@ ft <- ft %>% font(fontname = "Times New Roman",part = "all") %>%
 ft
 ```
 
-Offset: Number of follow-up days
+Offset: log of number of follow-up days.
 
-Models 1-3: Unadjusted
+Model 1: PSS_group only.
 
-Model 4: exacerbation ~ PSS (binary) + age + sex + prior exacerbation history 
+Model 2: PSS_group + age + sex + prior exacerbation history.
 
-Model 5: exacerbation ~ PSS (binary) + age + sex + prior exacerbation history + income (Sensitivity Analysis)
+Model 3: Model 2 + income.
+
+Model 4: Model 2 + anxiety.
+
+Model 5: Model 2 + depression.
