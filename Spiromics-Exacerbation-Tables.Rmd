@@ -276,82 +276,6 @@ Smokers_SEVERE_logit_models <- lapply(formulas, function(f) glm(f, data = Smoker
 
 \newpage
 
-**Figure 4. Association between perceived stress and exacerbations (total and severe) in the following 12 months in Tobacco Exposed with COPD group (Logistic Regression)**
-
-```{r figure_logistic_exacerbation, eval=TRUE, include=TRUE, warning=FALSE, message=FALSE, echo=FALSE, fig.width=6}
-nmodel = 2
-labels = paste("Model", 1:nmodel)
-OR <- numeric(length = nmodel)
-lower_CI <- numeric(length = nmodel)
-upper_CI <- numeric(length = nmodel)
-plot.dat <- NULL
-
-# Fit the logistic regression model
-i = 1
-model <- COPD_HCUDRUG_logit_models$unadjusted_model1
-OR[i] = exp(coef(model))[2]; lower_CI[i] = exp(confint(model)[2,1]); upper_CI[i] = exp(confint(model)[2,2])
-i = 2
-model <- COPD_HCUDRUG_logit_models$adjusted_model2
-OR[i] = exp(coef(model))[2]; lower_CI[i] = exp(confint(model)[2,1]); upper_CI[i] = exp(confint(model)[2,2])
-
-# Create a data frame
-plot.dat <- rbind(
-  plot.dat,
-  data.frame(
-    Exacerbation = "Total",
-    Labels = labels,
-    OR = OR,
-    lower_CI = lower_CI,
-    upper_CI = upper_CI
-  )
-)
-
-
-# Fit the logistic regression model
-i = 1
-model <- COPD_SEVERE_logit_models$unadjusted_model1
-OR[i] = exp(coef(model))[2]; lower_CI[i] = exp(confint(model)[2,1]); upper_CI[i] = exp(confint(model)[2,2])
-i = 2
-model <- COPD_SEVERE_logit_models$adjusted_model2
-OR[i] = exp(coef(model))[2]; lower_CI[i] = exp(confint(model)[2,1]); upper_CI[i] = exp(confint(model)[2,2])
-
-# Create a data frame
-plot.dat <- rbind(
-  plot.dat,
-  data.frame(
-    Exacerbation = "Severe",
-    Labels = labels,
-    OR = OR,
-    lower_CI = lower_CI,
-    upper_CI = upper_CI
-  )
-)
-
-plot.dat$Labels <- factor(plot.dat$Labels, levels = rev(unique(plot.dat$Labels)))
-plot.dat$Exacerbation <- factor(plot.dat$Exacerbation, levels = c("Total", "Treated", "Severe"))
-
-# Create the combined plot
-(p <- ggplot(plot.dat, aes(x = Labels, y = OR, color = Exacerbation)) +
-    geom_point(size = 2, position = position_dodge(width = 0.5)) +  # Points for the ORs
-    geom_errorbar(aes(ymin = lower_CI, ymax = upper_CI), 
-                  width = 0.1, size = 0.5, 
-                  position = position_dodge(width = 0.5)) +         # Error bars for the CIs
-    scale_color_manual(values = c("#23678D","#88C7F1", "#e29cbf")) +
-    geom_hline(yintercept = 1, linetype = "dashed", color = "red") +  # Reference line at OR = 1
-    labs(
-      title = NULL,
-      x = NULL,
-      y = "Odds Ratio (95% CI)"
-    ) +
-    theme_minimal() + 
-    coord_flip() + 
-    theme(text = element_text(size = 10)))
-```
-Figure 4. Association between stress and exacerbations by severity using logistic regression to determine the odds of 1 or more exacerbations in the following 12 months. Points represent log odds ratios and horizontal lines indicate 95% confidence intervals. The vertical dashed line at zero denotes the null value.  Results are shown for Model 1 and Model 2 for total and severe exacerbations.  
-
-Model 1: Unadjusted (n = `r nrow(COPD_SEVERE_logit_models$unadjusted_model1$model)`)
-
-Model 2: exacerbation ~ PSS + age + gender + prior exacerbation history + number of follow-up days (n = `r nrow(COPD_SEVERE_logit_models$adjusted_model2$model)`)
 
 ```{r all NB_regression, eval=TRUE, include=TRUE, warning=FALSE, message=FALSE, echo=FALSE}
 # Define model formulas (as actual formula objects, not strings)
@@ -488,21 +412,77 @@ plot.dat$Exacerbation <- factor(plot.dat$Exacerbation, levels = c("Total", "Trea
                   width = 0.1, size = 0.5, 
                   position = position_dodge(width = 0.5)) +         # Error bars for the CIs
     scale_color_manual(values = c("#23678D","#88C7F1", "#e29cbf")) +
-    geom_hline(yintercept = 1, linetype = "dashed", color = "red") +  # Reference line at OR = 1
+    geom_hline(yintercept = 1, linetype = "dashed", color = "red") +  # Reference line at IRR = 1
     labs(
       title = NULL,
       x = NULL,
-      y = "Odds Ratio (95% CI)"
+      y = "Incidence Rate Ratio (95% CI)"
     ) +
     theme_minimal() + 
     coord_flip() + 
     theme(text = element_text(size = 10)))
 ```
-Figure 5. Association between stress and count of future exacerbations by severity using negative binomial regression. Points represent log odds ratios and horizontal lines indicate 95% confidence intervals. The vertical dashed line at zero denotes the null value.  Results are shown for Model 1 and Model 2 for total and severe exacerbations  
+Figure 5. Association between stress and count of future exacerbations by severity using negative binomial regression. Points represent incidence rate ratios and horizontal lines indicate 95% confidence intervals. The vertical dashed line at zero denotes the null value.  Results are shown for Model 1 and Model 2 for total and severe exacerbations  
 
 Model 1: Unadjusted (n = `r nrow(COPD_SEVERE_NB_models$unadjusted_model1$model)`)
 
-Model 2: exacerbation ~ PSS + age + gender + prior exacerbation history + number of follow-up days as an offset (n = `r nrow(COPD_SEVERE_logit_models$adjusted_model2$model)`)
+Model 2: exacerbation count ~ PSS + age + gender + prior exacerbation history + log follow-up days as an offset (n = `r nrow(COPD_SEVERE_NB_models$adjusted_model2$model)`)
+
+
+
+**Table 1. Negative binomial regression results**
+```{r figure5_nb_results_table, eval=TRUE, include=TRUE, warning=FALSE, message=FALSE, echo=FALSE}
+figure5_models <- list(
+  `Unadjusted model` = list(
+    COPD_HCUDRUG_NB_models$unadjusted_model1,
+    COPD_SEVERE_NB_models$unadjusted_model1
+  ),
+  `Adjusted model` = list(
+    COPD_HCUDRUG_NB_models$adjusted_model2,
+    COPD_SEVERE_NB_models$adjusted_model2
+  )
+)
+
+figure5_extract <- function(model) {
+  stress_row <- coef(summary(model))["PSS", ]
+  stress_ci <- confint(model)["PSS", ]
+  c(
+    N = as.character(nrow(model.frame(model))),
+    `Incidence Rate Ratio (95% CI)` = sprintf("%.2f (%.2f, %.2f)", exp(stress_row["Estimate"]), exp(stress_ci[1]), exp(stress_ci[2])),
+    `P-value` = ifelse(stress_row["Pr(>|z|)"] < 0.001, "<0.001", sprintf("%.3f", stress_row["Pr(>|z|)"]))
+  )
+}
+
+unadjusted_total <- figure5_extract(figure5_models[[1]][[1]])
+unadjusted_severe <- figure5_extract(figure5_models[[1]][[2]])
+adjusted_total <- figure5_extract(figure5_models[[2]][[1]])
+adjusted_severe <- figure5_extract(figure5_models[[2]][[2]])
+
+figure5_results <- as.data.frame(rbind(
+  rep("Unadjusted model", 7),
+  c("Perceived Stress", unadjusted_total, unadjusted_severe),
+  rep("Adjusted model", 7),
+  c("Perceived Stress", adjusted_total, adjusted_severe)
+), stringsAsFactors = FALSE)
+names(figure5_results) <- c("Variable", "N_total", "IRR_CI_total", "P_total", "N_severe", "IRR_CI_severe", "P_severe")
+
+flextable(figure5_results) %>%
+  set_header_labels(Variable = "Variable", N_total = "N", IRR_CI_total = "IRR (95% CI)", P_total = "P-value",
+                    N_severe = "N", IRR_CI_severe = "IRR (95% CI)", P_severe = "P-value") %>%
+  add_header_row(values = c("", "Total exacerbations", "Severe exacerbations"), colwidths = c(1, 3, 3)) %>%
+  merge_h(i = c(1, 3), part = "body") %>%
+  bold(part = "header") %>%
+  bold(i = c(1, 3), part = "body") %>%
+  bg(bg = "#EEEEEE", part = "header") %>%
+  bg(i = c(1, 3), bg = "#EEEEEE", part = "body") %>%
+  theme_box() %>%
+  align(align = "center", part = "all") %>%
+  font(fontname = "Times New Roman", part = "all") %>%
+  fontsize(size = 7, part = "all") %>%
+  autofit()
+```
+
+Incidence rate ratios are per one-point increase in perceived stress (PSS). The adjusted model includes age, gender, prior exacerbation history, and log follow-up days as an offset. “Total exacerbations” corresponds to the healthcare-utilization treated-exacerbation count outcome used in the fitted model.
 
 \newpage
 
