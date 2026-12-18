@@ -34,7 +34,7 @@ COPD_data <- subset(data, Group == "Low Stress COPD" |
 # ============================================================
 
 # Use the same complete-case sample for all three models
-analysis_data <- COPD_data %>%
+analysis_data <- COPD_smoker_data %>%
   filter(
     complete.cases(
       PEX_HCUDRUG_1_YEAR_AFT,

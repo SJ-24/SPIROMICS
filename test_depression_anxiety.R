@@ -55,7 +55,7 @@ formulas <- list(
 )
 
 # Fit models
-COPD_HCUDRUG_NB_models <- lapply(formulas, function(f) glm.nb(f, data = COPD_data))
+COPD_HCUDRUG_NB_models <- lapply(formulas, function(f) glm.nb(f, data = COPD_smoker_data))
 
 
 nmodel <- length(COPD_HCUDRUG_NB_models)
